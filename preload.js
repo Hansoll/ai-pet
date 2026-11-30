@@ -28,6 +28,7 @@ contextBridge.exposeInMainWorld('petApi', {
   onDragMove: listen('pet:drag-move'),
   onColor: listen('pet:color'),
   onToggleList: listen('pet:toggle-list'),
+  onUpdate: listen('pet:update'),
   // 펫 화면 → 본체
   ready: () => ipcRenderer.send('pet:ready'),
   setIgnoreMouse: (flag) => ipcRenderer.send('pet:ignore-mouse', !!flag),
@@ -40,6 +41,7 @@ contextBridge.exposeInMainWorld('petApi', {
   trayIcon: (dataUrl) => ipcRenderer.send('pet:tray-icon', String(dataUrl || '')),
   sheetError: (key, reason) => ipcRenderer.send('pet:sheet-error', { key: String(key || ''), reason: String(reason || '') }),
   renderError: (key, reason) => ipcRenderer.send('pet:render-error', { key: String(key || ''), reason: String(reason || '') }),
+  updateAction: (action) => ipcRenderer.send('pet:update-action', String(action || '')),
   // 본체 → 펫 꾸미기 창
   onSettingsData: listen('settings:data'),
   onSettingsResult: listen('settings:result'),

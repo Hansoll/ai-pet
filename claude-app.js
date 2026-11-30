@@ -3,6 +3,7 @@
 // 그 안의 cliSessionId에 세션 기록 파일명과 같은 ID를 적어 둔다.
 // 같은 파일의 lastFocusedAt에는 사용자가 그 세션을 마지막으로 화면에 띄운 시각이 적힌다.
 // 링크 형식(claude://code/continue?session=local_...)과 이 항목들은 앱 코드에서 확인한 것이라 앱이 바뀌면 달라질 수 있다.
+// 코덱스 세션은 코덱스 앱의 링크(codex://threads/<세션 ID>)로 연다. 이 형식도 코덱스 앱(26.1120) 코드에서 확인한 것이다.
 'use strict';
 
 const fs = require('fs');
@@ -23,6 +24,12 @@ const FALLBACK_LINK = `claude://code/continue?session=local_claude-pet-none&sour
 
 // 가장 최근에 쓴 세션을 여는 링크 (앱의 "마지막 세션 이어 하기"와 같다)
 const LAST_SESSION_LINK = `claude://code/continue?session=last&source=${LINK_SOURCE}`;
+
+// 코덱스 세션 (펫 안에서는 ID 앞에 "codex:"가 붙는다)
+const CODEX_PREFIX = 'codex:';
+const CODEX_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const CODEX_APP_LINK = 'codex://';        // 세션을 모를 때는 코덱스 앱만 앞으로 띄운다
+const GEMINI_PREFIX = 'gemini:';
 
 // 앱에서 세션을 봤는지 확인할 때 쓰는 값
 const FOCUS_HEAD_BYTES = 16 * 1024;       // "마지막으로 띄운 시각"은 파일 앞쪽에 있다
@@ -239,7 +246,36 @@ function linkForSession(cliSessionId, options) {
   return { url: localId ? sessionLink(localId) : FALLBACK_LINK, localId };
 }
 
+// 펫의 세션 ID가 Gemini CLI 세션인지 (Gemini CLI는 터미널 프로그램이라 세션을 여는 링크가 없다)
+function isGeminiId(id) {
+  return typeof id === 'string' && id.startsWith(GEMINI_PREFIX);
+}
+
+// Claude 세션이 아닌지 (코덱스나 Gemini CLI)
+function isExternalId(id) {
+  return isCodexId(id) || isGeminiId(id);
+}
+
+// 펫의 세션 ID가 코덱스 세션인지
+function isCodexId(id) {
+  return typeof id === 'string' && id.startsWith(CODEX_PREFIX);
+}
+
+// 코덱스 세션을 여는 링크. 형식이 맞지 않으면 코덱스 앱만 연다
+function codexLink(id) {
+  const raw = isCodexId(id) ? id.slice(CODEX_PREFIX.length).toLowerCase() : '';
+  return CODEX_ID_PATTERN.test(raw) ? `codex://threads/${raw}` : CODEX_APP_LINK;
+}
+
+// 코덱스가 이 PC에 있는지 (처음 실행 창에 보여 준다): { installed, sessions }
+function detectCodex(options) {
+  const o = options || {};
+  const exists = (p) => { try { return !!p && fs.statSync(p).isDirectory(); } catch (_) { return false; } };
+  return { installed: exists(o.codexHome), sessions: exists(o.sessionsDir) };
+}
+
 module.exports = {
+  isCodexId, isGeminiId, isExternalId, codexLink, detectCodex, CODEX_APP_LINK,
   appDataRoots, listSessionFiles, findDesktopSessionId, sessionLink, linkForSession,
   readLastFocusedAt, SeenChecker, detectInstall,
   FALLBACK_LINK, LAST_SESSION_LINK,

@@ -1,4 +1,4 @@
-// 클로드 펫 실행기. Electron 런타임이 없으면 PC별 폴더(~/.claude-pet/runtime)에 설치한 뒤 펫을 띄운다.
+// AI 펫 실행기. Electron 런타임이 없으면 PC별 폴더(~/.claude-pet/runtime)에 설치한 뒤 펫을 띄운다.
 // 사용법: node launch.js            (펫 실행)
 //         node launch.js --demo     (가짜 상태를 차례로 보여 주는 미리보기)
 //         node launch.js --wait     (펫이 끝날 때까지 기다리며 로그를 콘솔에 표시)

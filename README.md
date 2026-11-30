@@ -3,16 +3,18 @@
   <a href="README.ko.md"><img alt="한국어" src="https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-57606a?style=for-the-badge"></a>
 </p>
 
-# Claude Pet
+# AI Pet
 
-> **Unofficial.** Claude Pet is a personal project. It is not made by, affiliated with, or endorsed by Anthropic. "Claude" is a trademark of Anthropic.
+> **Unofficial.** AI Pet is a personal project. It is not made by, affiliated with, or endorsed by Anthropic, OpenAI, or Google. "Claude" is a trademark of Anthropic, "Codex" of OpenAI, and "Gemini" of Google.
 
-A desktop pet that shows the progress of your Claude Code sessions.
-It shows what Claude is doing in a speech bubble, and tells you with motion and sound when a turn is done or needs your approval.
+A desktop pet that shows the progress of your Claude Code, Codex, and Gemini CLI sessions together.
+It shows what each session is doing in a speech bubble, and tells you with motion and sound when a turn is done or needs your approval. When a new version comes out, you can update from inside the app.
 
 ![Pet states](docs/images/en/states.png)
 
 <sub>Left to right: Working · Needs your input · All done · Stopped with an error</sub>
+
+> This project used to be called **Claude Pet** (`claude-pet`). Links to the old repository address still lead here.
 
 ---
 
@@ -20,80 +22,98 @@ It shows what Claude is doing in a speech bubble, and tells you with motion and 
 
 | Platform | File | Status |
 |---|---|---|
-| Windows 10 / 11 (x64) | `ClaudePet-<version>-win-x64.zip` | ✅ [Download from Releases](../../releases/latest) |
-| macOS (Apple silicon) | `ClaudePet-<version>-mac-arm64.zip` | 🕓 Coming soon |
-| macOS (Intel) | `ClaudePet-<version>-mac-x64.zip` | 🕓 Coming soon |
+| Windows 10 / 11 (x64) | `AIPet-<version>-win-x64.zip` | ✅ [Download from Releases](../../releases/latest) |
+| macOS (Apple silicon) | `AIPet-<version>-mac-arm64.zip` | 🕓 Coming soon |
+| macOS (Intel) | `AIPet-<version>-mac-x64.zip` | 🕓 Coming soon |
 
 No Node.js or other software is needed. Each release lists the SHA-256 of every file so you can check your download.
 
 ### Windows
 
-1. Extract the zip and run `ClaudePet.exe`.
+1. Extract the zip and run `AIPet.exe`.
 2. The program is not code-signed, so Windows may show **"Windows protected your PC"** the first time. Click **More info → Run anyway**.
    To avoid it, right-click the zip **before extracting** → Properties → check **Unblock**.
 3. Optional: compare the hash with the release notes.
 
    ```powershell
-   Get-FileHash .\ClaudePet-<version>-win-x64.zip
+   Get-FileHash .\AIPet-<version>-win-x64.zip
    ```
 
 | Extracted folder | The program (`resources\app`) |
 |---|---|
 | ![Extracted folder](docs/images/common/files-windows.png) | ![Program files](docs/images/common/files-app.png) |
 
-`ClaudePet.exe` is the [Electron](https://www.electronjs.org/) runtime renamed. The program itself is the files in `resources\app`, the same as the source in this repository.
+`AIPet.exe` is the [Electron](https://www.electronjs.org/) executable with a new name. The program itself is the files in `resources\app`, the same as the source in this repository. (The pictures show a build from before the rename, so the files are still called `ClaudePet`.)
 
 ### macOS (coming soon)
 
-The macOS build is prepared but not yet tested on a Mac. When it is released:
+The macOS build exists but has not been tested on a Mac yet. Once it is released:
 
-1. Extract the zip and right-click **`Claude Pet.command`** → **Open** → **Open** (first time only, because the program is not signed).
-2. After that, double-click it to start the pet.
+1. Extract the zip, right-click **`AI Pet.command`** → **Open** → **Open** (only the first time, because it is not signed).
+2. After that, double-click it to start.
 
 ## First run
 
-![First run](docs/images/en/welcome.png)
+![First run window](docs/images/en/welcome.png)
 
-- **Connects to Claude automatically.** It finds your Claude Code history (`~/.claude/projects`) and the Claude desktop app on this computer. There is no sign-in and no password. It never reads passwords or tokens.
-- **Approval alerts (hooks).** It adds hooks to `~/.claude/settings.json` so it knows when Claude waits for your approval. Hooks from other tools are kept, and the original file is backed up. Turning this off in the menu removes only the pet's hooks.
-- **Language.** It follows your computer's language (Korean on Korean systems, English otherwise). You can change it in the menu or in the Customize window.
+The first run window shows the **History**, **Open**, and **Hooks** status for each tool. A tool that is not installed is folded into one line marked "Not installed", and shows up on its own once you install it. Open the window again any time with **Connection status…** in the menu. There is no sign-in or password, and the pet never reads passwords or tokens.
 
-## Using the pet
+| Tool | History | Open | Hooks |
+|---|---|---|---|
+| **Claude** | `~/.claude/projects` | Opens that session in the Claude desktop app | `~/.claude/settings.json` (waiting for approval, done) |
+| **Codex** | `~/.codex/sessions` | Opens that thread in the Codex app | `~/.codex/hooks.json` (one approval hook) |
+| **Gemini CLI** | `~/.gemini/tmp/*/chats` | No link to open; a click only clears the done mark | `~/.gemini/settings.json` (turn end, approvals) |
 
-| Action | What happens |
+- **Hooks** tell the pet right away when a turn ends or needs your approval. Hooks from other tools are kept, and the original settings are backed up first. Turning off **Approval alerts (hooks)** in the menu removes only the pet's hooks.
+- **Codex hook approval**: Codex runs a new hook only after you approve it in Codex's hook review. Before that, the pet still shows working, done, and waiting-for-an-answer from the session history.
+- **Gemini CLI folder**: if you set `GEMINI_CLI_HOME`, the pet reads the `.gemini` folder under it.
+- **Updates**: the pet checks GitHub Releases once a day. When a new version is out, press **Update** in the bubble; the pet checks the SHA-256 and then switches over with **Restart now**. Turn this off with **New version alerts** in the menu.
+- **Language**: follows your computer (Korean on a Korean PC, English otherwise). Change it in the menu or in the Customize window.
+
+## How to use
+
+| Action | What it does |
 |---|---|
-| Click the pet | Opens the active session in the Claude app |
-| Click the bubble | Opens the session shown in the bubble. Click `+N` for the session list |
+| Click the pet | Opens the session it is showing (Claude sessions in the Claude app, Codex threads in the Codex app) |
+| Click the bubble | Opens the session in the bubble. Click `+N` to see the session list |
+| Session list | When Claude, Codex, and Gemini CLI sessions are mixed, each row shows which tool it is from |
 | Drag the pet | Moves it (the position is remembered) |
-| Right-click / tray icon | Menu: Customize pet, sessions, bubble and sounds, start at login, approval alerts, language, connection status, quit |
+| Right-click / tray icon | Menu: Customize, session list, bubble and sound, start at login, approval alerts, language, new version alerts, check for updates, connection status, quit |
 
-### Customize pet
+When several sessions run at once, the pet and bubble show the most urgent one, in this order: needs your input → error → done → working.
+
+### Customize
 
 | | |
 |---|---|
-| ![Customize pet](docs/images/en/settings.png) | ![Change color](docs/images/en/settings-color.png) |
+| ![Customize](docs/images/en/settings.png) | ![Change color](docs/images/en/settings-color.png) |
 
-- **Preview** all 9 motions with the **State** and **Motion** rows. In Idle, the pet looks at your cursor.
-- **Size and color** apply to the real pet right away. Color is for the 3D pet (Mochi 3D).
-- **Add Codex pets.** Click **Add a pet from a .zip**, or drop a `.zip` onto the window. Archives from [codex-pets.net](https://codex-pets.net) work as they are. Delete an imported pet with the × on its card.
+- **Preview**: the "State" and "Action" rows show all nine animations. While idle, the pet follows your mouse.
+- **Size and color** apply to the real pet right away. Color works with the 3D pet (Mochi 3D).
+- **Add a Codex pet**: press **Add pet from zip** in the list, or drop a `.zip` on the window. Files from [codex-pets.net](https://codex-pets.net) work as they are. Remove an imported pet with the × on its card.
 
-## What it does (security)
+## What the program does (security)
 
-| | Where | Why |
+| | Where | What |
 |---|---|---|
-| Reads | `~/.claude/projects` | Claude Code session history, to know each session's state |
-| Reads | The Claude app's session list | To open a session. Never reads passwords or tokens |
-| Writes | `~/.claude/settings.json` | Approval-alert hooks (backed up first; other tools' hooks are kept) |
-| Writes | `~/.claude-pet` | Settings, log, imported pets |
-| Writes | Windows: registry `Run` value · macOS: `~/Library/LaunchAgents` | Only when you turn on **Start at login** |
+| Read | `~/.claude/projects` | Claude Code session history (to tell the progress) |
+| Read | Session list in the Claude app data | To open sessions. Passwords and tokens are not read |
+| Read | `~/.codex/sessions`, `~/.codex/session_index.jsonl` | Codex session history and titles (only if Codex is installed) |
+| Read | `~/.gemini/tmp/*/chats` | Gemini CLI session history (only if you use Gemini CLI) |
+| Write | `~/.claude/settings.json` | Approval alert hooks (backed up first, other tools' hooks kept) |
+| Write | `~/.codex/hooks.json` | One Codex approval hook (backed up first, other hooks kept) |
+| Write | `~/.gemini/settings.json` | Three Gemini CLI hooks under `hooks` (backed up first, other settings and hooks kept) |
+| Connect | `api.github.com`, `github.com`, GitHub download servers | Only to check for and download new versions |
+| Write | `~/.claude-pet` | Settings, log, imported pets, hook launchers (the folder keeps the old name) |
+| Write | Windows: registry `Run` value · macOS: `~/Library/LaunchAgents` | Only if you turn on **Start at login** |
 
-- **It never connects to the internet.** A test (`tests/wiring.test.js`) checks that the program has no network code and no outside addresses.
+- **The only internet use is the update check.** `updater.js` talks to GitHub over HTTPS and sends nothing but the request and its version. A test (`tests/wiring.test.js`) checks that no other file has network code or outside addresses. Downloads are checked against the release's `SHA256SUMS.txt` before anything changes.
 - **Imported pet archives** are checked: only `pet.json` and the sprite sheet are extracted. Executables, paths that leave the pet folder, oversized files and zip bombs are rejected.
 - **Found a security problem?** Please report it privately as described in [SECURITY.md](SECURITY.md), not in a public issue.
 
 ## Uninstall
 
-1. In the pet menu, turn off **Approval alerts (hooks)** and **Start at login**.
+1. In the pet menu, turn off **Approval alerts (hooks)** and **Start at login**. This removes the hooks from Claude, Codex, and Gemini CLI.
 2. Choose **Quit**.
 3. Delete the program folder and the `.claude-pet` folder in your user folder.
 
@@ -105,16 +125,19 @@ Requires [Node.js](https://nodejs.org/) 18 or later. On first run, Electron is i
 node launch.js            # run (on macOS you can also double-click "펫 실행.command")
 node launch.js --demo     # preview with fake sessions
 node --test               # tests
-node tools/package.js --platform=win      # build the Windows zip into ~/.claude-pet/dist
+node tools/package.js --platform=win      # build the Windows zip and the update zip into ~/.claude-pet/dist
 node tools/package.js --platform=mac      # build the macOS zips (downloads the official Electron for macOS once)
 ```
+
+To publish a new version, raise the version in `package.json`, build the zips, and attach `AIPet-<version>-win-x64.zip`, `AIPet-<version>-app.zip`, and `SHA256SUMS.txt` to the release. Installed pets update themselves only when `app.zip` and `SHA256SUMS.txt` are there.
 
 The internal design notes are in Korean: [docs/DEVELOPMENT.ko.md](docs/DEVELOPMENT.ko.md).
 
 ## Good to know
 
-- It shows Claude Code sessions only (desktop app Code tab, CLI, IDE extensions). Regular chats are not shown.
-- Opening a session works exactly only for sessions created in the Claude desktop app.
+- **Claude**: shows Claude Code sessions only (desktop app Code tab, CLI, IDE extensions). Regular chats are not shown. Opening a session works exactly only for sessions created in the Claude desktop app.
+- **Codex**: reads session history from the Codex app and CLI. If you pick up a thread from days ago, the pet can take about a minute to find it.
+- **Gemini CLI**: only Gemini CLI is supported. The Antigravity app stores its history in another format and is not shown.
 - The pet's UI is available in English and Korean. Session titles you wrote stay as you wrote them.
 - This is a personal project, so replies to issues can take some time. When you attach a log (`~/.claude-pet`), remove your session titles first.
 

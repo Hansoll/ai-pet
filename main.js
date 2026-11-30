@@ -1,4 +1,4 @@
-// 클로드 펫 본체 (Electron 메인 프로세스).
+// AI 펫 본체 (Electron 메인 프로세스).
 // 투명하고 항상 위에 뜨는 창을 만들고, 세션 기록과 훅 이벤트를 읽어 화면에 상태를 보낸다.
 'use strict';
 
@@ -9,19 +9,21 @@ const { pathToFileURL } = require('url');
 const config = require('./config.js');
 const petSpec = require('./pets.js');
 const { SessionTracker, summaryLine } = require('./sessions.js');
-const { TranscriptWatcher, HookEventReader } = require('./watcher.js');
+const { TranscriptWatcher, HookEventReader, CodexWatcher, CodexIndexReader, GeminiWatcher } = require('./watcher.js');
 const claudeApp = require('./claude-app.js');
 const autostart = require('./autostart.js');
 const i18n = require('./i18n.js');
 const hookSetup = require('./install-hooks.js');
 const petImport = require('./pet-import.js');
 const sessionTexts = require('./sessions.js');
+const updater = require('./updater.js');
 
 // ── 실행 옵션과 상수 ────────────────────────────────────────
 const ARGS = process.argv.slice(1);
 const HOOK_MODE = ARGS.includes(config.HOOK_ARG);                // Claude Code 훅이 실행 파일을 부른 경우 (이벤트만 기록하고 끝낸다)
-const PACKAGED = !!app.isPackaged;                               // 배포용 실행 파일(ClaudePet.exe)로 떴는지
+const PACKAGED = !!app.isPackaged;                               // 배포용 실행 파일(AIPet.exe)로 떴는지
 const WELCOME_ARG = ARGS.includes('--welcome');                  // 점검용: 처음 실행 창을 띄운다 (미리보기에서도)
+const WELCOME_SAMPLE_ARG = ARGS.includes('--welcome-sample');    // 점검용: 미리보기의 처음 실행 창에 '모두 연결됨' 예시 값을 보여 준다 (GitHub 스크린샷용)
 const IMPORT_PET_ARG = argValue('--import-pet=');                // 점검용: 시작 직후 이 압축 파일을 펫으로 가져온다
 const LANG_ARG = argValue('--lang=');                            // 점검용: 이번 실행에만 쓸 언어 (ko, en)
 const DEMO_MODE = ARGS.includes('--demo');                       // 가짜 상태를 차례로 보여 주는 미리보기
@@ -42,7 +44,7 @@ const SET_COLOR_ARG = argValue('--set-color=');                  // 점검용: �
 const SETTINGS_FLAG = '--settings';                              // 시작 직후 펫 꾸미기 창을 연다. 펫 종류가 바뀌어 다시 뜰 때 본체가 스스로 붙인다
 const SETTINGS_ARG = ARGS.some((a) => typeof a === 'string' && (a === SETTINGS_FLAG || a.startsWith(SETTINGS_FLAG + '=')));
 const SETTINGS_NOTE_ARG = argValue(SETTINGS_FLAG + '=');         // 위 창에 띄울 안내의 종류 ("applied": 펫을 바꾼 직후)
-const ONE_TIME_ARGS = ['--snapshot=', '--select-pet=', '--set-color=', '--import-pet=', '--welcome', SETTINGS_FLAG];   // 다시 뜰 때 넘기지 않는 인자
+const ONE_TIME_ARGS = ['--snapshot=', '--select-pet=', '--set-color=', '--import-pet=', '--welcome', SETTINGS_FLAG, '--apply-update', '--check-update'];   // 다시 뜰 때 넘기지 않는 인자
 const TRAY_ARG = ARGS.includes('--tray');                        // 점검용: 미리보기에서도 알림 영역 아이콘을 만든다
 const SETTINGS_CHECK_STEP_MS = 900;                              // 점검용: 펫 꾸미기 창에서 동작 하나를 해 본 뒤 상태를 읽기까지 기다리는 시간
 const SETTINGS_CHECK_MAX_MS = 60 * 1000;                         // 점검용: 펫 꾸미기 창 점검을 기다리는 최대 시간
@@ -61,6 +63,14 @@ const DEMO_STEP_MS = 4000;
 const SNAPSHOT_STEP_MS = 1800;
 const LIVE_SNAPSHOT_DELAY_MS = 5000;        // 실제 실행에서 점검용 화면을 저장하기까지의 시간
 const HOOK_CHECK_MS = 60 * 1000;
+const UPDATE_TICK_MS = 60 * 60 * 1000;      // 새 버전 확인 시각이 됐는지 보는 주기 (잠자기에서 깨어난 뒤에도 하루 주기를 지킨다)
+const UPDATE_NOTE_MS = 8000;                // "최신 버전입니다", "바뀌었습니다" 안내를 보여 주는 시간
+const UPDATE_PROGRESS_MS = 250;             // 받는 중 진행률을 화면에 보내는 최소 간격
+const RESTART_SWAP_DELAY_MS = 300;          // 창을 닫은 뒤 프로그램 폴더를 바꾸기까지 기다리는 시간 (화면 프로세스가 끝나도록)
+const APP_VERSION = readAppVersion();       // 지금 실행 중인 버전 (package.json)
+const UPDATE_DEMO_ARG = argValue('--update-demo=');   // 점검용: 미리보기에서 업데이트 말풍선을 이 단계로 보여 준다 (available, downloading, ready, full, failed, restarted, latest)
+const CHECK_UPDATE_ARG = ARGS.includes('--check-update');   // 점검용: 시작 직후 새 버전을 확인한다 (실제로 GitHub에 묻는다)
+const APPLY_UPDATE_ARG = ARGS.includes('--apply-update');   // 점검용: 받아 둔 새 판(app-next)이 있으면 시작 직후 "지금 다시 시작"을 누른 것처럼 바꾼다
 const TOPMOST_REASSERT_MS = 10 * 1000;
 const DRAG_MAX_MS = 2 * 60 * 1000;          // 드래그 종료 신호를 못 받았을 때의 안전 한도
 const CURSOR_MOVE_THRESHOLD = 2;            // 이만큼 움직여야 커서가 움직였다고 본다
@@ -77,6 +87,10 @@ const DEFAULT_STATE = {
   smooth: true,                             // 부드러운 움직임 (프레임 겹쳐 넘기기와 탄력)
   color: null,                              // 3D 펫의 몸 색 ("#rrggbb"). null이면 원래 색
   anchor: null,                             // 펫 발밑 가운데의 화면 좌표
+  updates: true,                            // 새 버전 알림 (하루 한 번 GitHub에 묻는다). 메뉴에서 끌 수 있다
+  skippedVersion: '',                       // "나중에"를 누른 버전. 더 새 버전이 나오면 다시 알린다
+  lastUpdateCheckAt: 0,                     // 마지막으로 새 버전을 확인한 시각
+  updatedFrom: '',                          // 업데이트로 다시 뜨기 전의 버전 (다시 뜬 뒤 한 번 알리고 지운다)
 };
 const COLOR_PATTERN = /^#[0-9a-f]{6}$/i;    // 저장하는 색의 형식
 
@@ -90,6 +104,13 @@ let settingsCheck = null;                   // 점검용: 펫 꾸미기 창 점�
 let welcomeWin = null;                      // 처음 실행 창 (열려 있을 때만)
 let welcomeReady = false;
 let hookResult = { status: 'unknown', error: '' };   // 이번 실행에서 훅을 확인한 결과 ('on' | 'off' | 'failed')
+let codexHookResult = { status: 'unknown', error: '' };   // 코덱스 훅을 확인한 결과 ('on' | 'off' | 'failed' | 'absent')
+let geminiHookResult = { status: 'unknown', error: '' };  // Gemini CLI 훅을 확인한 결과 ('on' | 'off' | 'failed' | 'absent')
+let update = { phase: 'idle' };             // 업데이트 말풍선의 상태 (sendUpdate가 화면에 보낸다)
+let updateInfo = null;                      // 마지막으로 확인한 새 버전 정보 (updater.checkLatest 결과)
+let updateBusy = false;                     // 확인이나 받기가 진행 중인지
+let updateNoteTimer = null;
+let restartingForUpdate = false;            // 업데이트로 다시 시작하는 중 (창을 모두 닫아도 바로 끝내지 않고 폴더를 바꾼다)
 let reservePets = [];                       // 목록에서 숨긴 펫 (3D를 못 그릴 때 대신 뜨는 모찌 이미지판)
 let quitting = false;                       // 프로그램이 끝나는 중인지 (끝나는 동안 생기는 실패는 알리지 않는다)
 let state = Object.assign({}, DEFAULT_STATE);
@@ -118,6 +139,20 @@ const timers = [];
 const tracker = new SessionTracker({ config });
 const transcriptWatcher = new TranscriptWatcher({ dir: config.TRANSCRIPTS_DIR, config, log });
 const hookReader = new HookEventReader({ file: config.HOOK_EVENTS_FILE, config, log });
+const codexWatcher = config.WATCH_CODEX ? new CodexWatcher({ dir: config.CODEX_SESSIONS_DIR, config, log, prefix: config.CODEX_SESSION_PREFIX }) : null;
+const codexIndex = config.WATCH_CODEX ? new CodexIndexReader({ file: config.CODEX_INDEX_FILE, config, log }) : null;
+const geminiWatcher = config.WATCH_GEMINI ? new GeminiWatcher({ dir: config.GEMINI_TMP_DIR, config, log, prefix: config.GEMINI_SESSION_PREFIX }) : null;
+const codexTitles = new Map();              // 코덱스 세션 ID → 제목 (세션 제목 파일에서 읽은 것)
+
+// 지금 실행 중인 버전을 읽는다 (배포판과 개발용 실행 모두 프로그램 폴더의 package.json)
+function readAppVersion() {
+  try {
+    const v = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8')).version;
+    return typeof v === 'string' && v ? v : '0.0.0';
+  } catch (_) {
+    return '0.0.0';
+  }
+}
 
 // 지금 화면 언어 ('ko' | 'en')
 function lang() {
@@ -197,6 +232,10 @@ function loadState() {
       if (config.LANGUAGES.includes(parsed.language)) s.language = parsed.language;
       if (typeof parsed.welcomed === 'boolean') s.welcomed = parsed.welcomed;
       if (parsed.hooks === 'auto' || parsed.hooks === 'off') s.hooks = parsed.hooks;
+      if (typeof parsed.updates === 'boolean') s.updates = parsed.updates;
+      if (typeof parsed.skippedVersion === 'string' && updater.parseVersion(parsed.skippedVersion)) s.skippedVersion = parsed.skippedVersion;
+      if (Number.isFinite(parsed.lastUpdateCheckAt)) s.lastUpdateCheckAt = parsed.lastUpdateCheckAt;
+      if (typeof parsed.updatedFrom === 'string' && updater.parseVersion(parsed.updatedFrom)) s.updatedFrom = parsed.updatedFrom;
       if (parsed.anchor && Number.isFinite(parsed.anchor.x) && Number.isFinite(parsed.anchor.y)) {
         s.anchor = { x: parsed.anchor.x, y: parsed.anchor.y };
       }
@@ -345,7 +384,7 @@ function setColor(value) {
 // 자동 실행을 켜거나 끈다 (메뉴에서 호출). 실제로 반영됐는지는 autostart.setEnabled가 다시 읽어 확인한다
 function toggleAutostart(enable) {
   try {
-    // 배포판(ClaudePet.exe)은 실행 파일만 등록한다. 개발용 실행은 Electron과 프로젝트 폴더를 함께 등록한다
+    // 배포판(AIPet.exe)은 실행 파일만 등록한다. 개발용 실행은 Electron과 프로젝트 폴더를 함께 등록한다
     autostart.setEnabled(enable, { electronPath: process.execPath, appDir: PACKAGED ? '' : config.APP_DIR });
     autostartOn = !!enable;
     log(`자동 실행 ${enable ? '켬' : '끔'}`);
@@ -415,6 +454,11 @@ function decideGpu() {
   }
 }
 
+// 다시 뜰 때 넘길 실행 인자 (한 번만 쓰는 인자는 넘기지 않는다)
+function relaunchArgs() {
+  return process.argv.slice(1).filter((a) => !ONE_TIME_ARGS.some((prefix) => a.startsWith(prefix)));
+}
+
 // 프로그램을 다시 시작한다 (GPU 가속은 시작할 때만 켜고 끌 수 있어서, 펫 종류가 바뀌면 다시 떠야 한다).
 // note는 다시 뜬 뒤 펫 꾸미기 창에 띄울 안내의 종류. 실패하면 false
 function relaunch(reason, note) {
@@ -422,8 +466,7 @@ function relaunch(reason, note) {
   saveState();
   log(`다시 시작: ${reason}`);
   try {
-    // 한 번만 쓰는 인자는 다시 뜰 때 넘기지 않는다
-    const args = process.argv.slice(1).filter((a) => !ONE_TIME_ARGS.some((prefix) => a.startsWith(prefix)));
+    const args = relaunchArgs();
     // 펫 꾸미기 창을 열어 둔 채였으면 다시 뜬 뒤에도 그 창을 연다
     if (settingsWin && !settingsWin.isDestroyed()) args.push(`${SETTINGS_FLAG}=${note || 'open'}`);
     app.relaunch({ args });
@@ -554,8 +597,58 @@ function hookHandler() {
   return hookSetup.buildAppHandler(process.execPath, PACKAGED ? '' : config.APP_DIR);
 }
 
+// 코덱스 훅이 부를 실행 정보: Claude 훅과 같은 실행 파일에 코덱스 표시를 더한다
+function codexHookHandler() {
+  const handler = hookHandler();
+  handler.args = handler.args.concat([config.CODEX_HOOK_ARG]);
+  return handler;
+}
+
+// 코덱스 훅을 확인한다: 코덱스가 있고 사용자가 끄지 않았으면, 없거나 다른 훅을 다시 등록한다
+function ensureCodexHooksOnStart() {
+  if (!config.WATCH_CODEX) { codexHookResult = { status: 'absent', error: '' }; return; }
+  if (DEMO_MODE) { codexHookResult = { status: hookSetup.codexInstalledCount(config.CODEX_HOOKS_FILE) > 0 ? 'on' : 'off', error: '' }; return; }
+  if (state.hooks === 'off') { codexHookResult = { status: 'off', error: '' }; return; }
+  try {
+    const result = hookSetup.ensureCodexHooks({ handler: codexHookHandler(), home: require('os').homedir() });
+    if (result.skipped) { codexHookResult = { status: 'absent', error: '' }; return; }
+    codexHookResult = { status: 'on', error: '' };
+    if (result.launcherChanged) log(`코덱스 훅 실행 파일을 씀: ${config.CODEX_HOOK_LAUNCHER}`);
+    if (result.changed) log(`코덱스 훅 등록함 (${config.CODEX_HOOKS_FILE})${result.backup ? `, 바꾸기 전 설정 백업: ${result.backup}` : ''}. 코덱스에서 훅 검토를 승인해야 동작한다`);
+  } catch (e) {
+    codexHookResult = { status: 'failed', error: e.message };
+    log(`코덱스 훅 등록 실패: ${e.message}`);
+  }
+}
+
+// Gemini CLI 훅이 부를 실행 정보: Claude 훅과 같은 실행 파일에 Gemini 표시를 더한다
+function geminiHookHandler() {
+  const handler = hookHandler();
+  handler.args = handler.args.concat([config.GEMINI_HOOK_ARG]);
+  return handler;
+}
+
+// Gemini CLI 훅을 확인한다: Gemini CLI를 쓰는 PC이고 사용자가 끄지 않았으면, 없거나 다른 훅을 다시 등록한다
+function ensureGeminiHooksOnStart() {
+  if (!config.WATCH_GEMINI) { geminiHookResult = { status: 'absent', error: '' }; return; }
+  if (DEMO_MODE) { geminiHookResult = { status: hookSetup.geminiInstalledCount(config.GEMINI_SETTINGS_FILE) > 0 ? 'on' : 'off', error: '' }; return; }
+  if (state.hooks === 'off') { geminiHookResult = { status: 'off', error: '' }; return; }
+  try {
+    const result = hookSetup.ensureGeminiHooks({ handler: geminiHookHandler(), home: require('os').homedir() });
+    if (result.skipped) { geminiHookResult = { status: 'absent', error: '' }; return; }
+    geminiHookResult = { status: 'on', error: '' };
+    if (result.launcherChanged) log(`Gemini 훅 실행 파일을 씀: ${config.GEMINI_HOOK_LAUNCHER}`);
+    if (result.changed) log(`Gemini 훅 등록함 (${config.GEMINI_SETTINGS_FILE})${result.backup ? `, 바꾸기 전 설정 백업: ${result.backup}` : ''}`);
+  } catch (e) {
+    geminiHookResult = { status: 'failed', error: e.message };
+    log(`Gemini 훅 등록 실패: ${e.message}`);
+  }
+}
+
 // 시작할 때 훅을 확인한다: 사용자가 끄지 않았으면, 없거나 깨진 훅을 다시 등록한다 (다른 도구의 훅은 그대로 두고 백업을 남긴다)
 function ensureHooksOnStart() {
+  ensureCodexHooksOnStart();
+  ensureGeminiHooksOnStart();
   if (DEMO_MODE) { hookResult = { status: hookSetup.installedCount(config.CLAUDE_SETTINGS_FILE) > 0 ? 'on' : 'off', error: '' }; return; }
   if (state.hooks === 'off') { hookResult = { status: 'off', error: '' }; checkHooksInstalled(); return; }
   try {
@@ -580,6 +673,16 @@ function setHooksEnabled(enable) {
       const removed = hookSetup.removeOurHooks(config.CLAUDE_SETTINGS_FILE);
       hookResult = { status: 'off', error: '' };
       log(`훅 제거함 (${removed}개)`);
+      if (config.WATCH_CODEX) {
+        const removedCodex = hookSetup.removeCodexHooks(config.CODEX_HOOKS_FILE);
+        codexHookResult = { status: 'off', error: '' };
+        if (removedCodex > 0) log(`코덱스 훅 제거함 (${removedCodex}개)`);
+      }
+      if (config.WATCH_GEMINI) {
+        const removedGemini = hookSetup.removeGeminiHooks(config.GEMINI_SETTINGS_FILE);
+        geminiHookResult = { status: 'off', error: '' };
+        if (removedGemini > 0) log(`Gemini 훅 제거함 (${removedGemini}개)`);
+      }
     } catch (e) {
       log(`훅 제거 실패: ${e.message}`);
       try { dialog.showErrorBox(tr('app.name'), e.message); } catch (_) { /* 알림 창 실패는 무시 */ }
@@ -615,7 +718,8 @@ function pushSummary(summary, force) {
 // 완료·오류 표시가 붙은 세션을 사용자가 Claude 앱에서 직접 열어 봤으면 확인한 것으로 처리한다
 function acknowledgeSeenInApp() {
   if (!config.SEEN_IN_APP || DEMO_MODE) return;
-  const pending = tracker.unseenFinished();
+  // 코덱스와 Gemini CLI 세션은 Claude 앱에서 볼 수 없으므로 뺀다
+  const pending = tracker.unseenFinished().filter((p) => !claudeApp.isExternalId(p.id));
   seenChecker.forgetExcept(pending.map((p) => p.id));
   for (const item of pending) {
     try {
@@ -625,6 +729,22 @@ function acknowledgeSeenInApp() {
     } catch (e) {
       log(`앱에서 확인했는지 알아보기 실패 (${item.id}): ${e.message}`);
     }
+  }
+}
+
+// 코덱스 세션 제목을 붙인다: 제목 파일의 새 줄과, 이번에 기록이 들어온 세션
+function applyCodexTitles(codexRecords) {
+  if (!codexIndex) return;
+  for (const t of codexIndex.poll()) {
+    const id = config.CODEX_SESSION_PREFIX + t.id;
+    codexTitles.set(id, t.name);
+    tracker.setTitle(id, t.name);
+  }
+  const seen = new Set();
+  for (const r of codexRecords) {
+    if (seen.has(r.sessionId)) continue;
+    seen.add(r.sessionId);
+    if (codexTitles.has(r.sessionId)) tracker.setTitle(r.sessionId, codexTitles.get(r.sessionId));
   }
 }
 
@@ -641,11 +761,25 @@ function tick() {
       const parsed = typeof r.rec.timestamp === 'string' ? Date.parse(r.rec.timestamp) : NaN;
       items.push({ ts: Number.isFinite(parsed) ? parsed : -Infinity, record: r });
     }
+    // 코덱스 기록도 같은 줄에 시각 순으로 섞는다
+    const codexRecords = codexWatcher ? codexWatcher.poll(now) : [];
+    for (const r of codexRecords) {
+      const parsed = typeof r.rec.timestamp === 'string' ? Date.parse(r.rec.timestamp) : NaN;
+      items.push({ ts: Number.isFinite(parsed) ? parsed : -Infinity, record: r, codex: true });
+    }
+    // Gemini CLI 기록도 섞는다
+    for (const r of geminiWatcher ? geminiWatcher.poll(now) : []) {
+      const parsed = typeof r.rec.timestamp === 'string' ? Date.parse(r.rec.timestamp) : NaN;
+      items.push({ ts: Number.isFinite(parsed) ? parsed : -Infinity, record: r, gemini: true });
+    }
     items.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
     for (const item of items) {
       if (item.hook) tracker.applyHook(item.hook, { now });
+      else if (item.codex) tracker.applyCodex(item.record.sessionId, item.record.rec, { now, replay: item.record.replay });
+      else if (item.gemini) tracker.applyGemini(item.record.sessionId, item.record.rec, { now, replay: item.record.replay });
       else tracker.applyRecord(item.record.sessionId, item.record.rec, { now, replay: item.record.replay });
     }
+    applyCodexTitles(codexRecords);
     tracker.tick(now);
     acknowledgeSeenInApp();
     for (const note of tracker.drainNotifications()) send('pet:notify', { kind: note.kind, title: note.title });
@@ -766,6 +900,9 @@ function menuTemplate() {
     { label: tr('menu.autostart'), type: 'checkbox', checked: autostartOn, enabled: autostart.isSupported(), click: (item) => toggleAutostart(item.checked) },
     { label: tr('menu.hooks'), type: 'checkbox', checked: hooksInstalled, click: (item) => setHooksEnabled(item.checked) },
     { label: tr('menu.language'), submenu: languageItems },
+    { type: 'separator' },
+    { label: tr('menu.updates'), type: 'checkbox', checked: state.updates, click: (item) => setUpdatesEnabled(item.checked) },
+    { label: tr('menu.checkUpdate'), enabled: !updateBusy, click: () => { checkForUpdate(true).catch((e) => log(`새 버전 확인 오류: ${e.message}`)); } },
     { type: 'separator' },
     { label: tr('menu.welcome'), click: openWelcome },
     { label: tr('menu.dataFolder'), click: () => { shell.openPath(config.DATA_DIR).then((err) => { if (err) log(`데이터 폴더 열기 실패: ${err}`); }).catch((e) => log(`데이터 폴더 열기 실패: ${e.message}`)); } },
@@ -1265,6 +1402,7 @@ function setLanguage(code) {
 
 // 처음 실행 창에 보낼 자료: Claude를 찾은 결과, 훅 상태, 언어
 function welcomeData() {
+  if (DEMO_MODE && WELCOME_SAMPLE_ARG) return welcomeSample();
   let found = { transcripts: false, sessionFiles: 0, app: false, accounts: 0 };
   try {
     found = claudeApp.detectInstall({ transcriptsDir: config.TRANSCRIPTS_DIR });
@@ -1277,6 +1415,43 @@ function welcomeData() {
     found,
     // 설정 파일을 지금 다시 읽어 판단한다 (미리보기처럼 시작할 때 훅을 확인하지 않은 실행에서도 맞게 보이도록)
     hooks: { status: hookSetup.installedCount(config.CLAUDE_SETTINGS_FILE) > 0 ? 'on' : hookResult.status === 'failed' ? 'failed' : 'off', error: hookResult.error },
+    codex: codexWelcome(),
+    gemini: geminiWelcome(),
+  };
+}
+
+// 점검용 예시 값: 세 도구가 모두 연결된 모습 (실제 PC 상태와 무관)
+function welcomeSample() {
+  return {
+    lang: lang(),
+    languages: config.LANGUAGES.map((code) => ({ code, name: i18n.LANGUAGE_NAMES[code] || code })),
+    found: { transcripts: true, sessionFiles: 42, app: true, accounts: 1 },
+    hooks: { status: 'on', error: '' },
+    codex: { installed: true, hooks: 'on', error: '' },
+    gemini: { installed: true, hooks: 'on', error: '' },
+  };
+}
+
+// 처음 실행 창에 보여 줄 Gemini CLI 상태: { installed, hooks: 'on' | 'off' | 'failed', error }
+function geminiWelcome() {
+  if (!config.WATCH_GEMINI) return { installed: false, hooks: 'off', error: '' };
+  const on = hookSetup.geminiInstalledCount(config.GEMINI_SETTINGS_FILE) > 0;
+  return {
+    installed: hookSetup.geminiInstalled(config.GEMINI_HOME),
+    hooks: on ? 'on' : geminiHookResult.status === 'failed' ? 'failed' : 'off',
+    error: geminiHookResult.error,
+  };
+}
+
+// 처음 실행 창에 보여 줄 코덱스 상태: { installed, hooks: 'on' | 'off' | 'failed', error }
+function codexWelcome() {
+  if (!config.WATCH_CODEX) return { installed: false, hooks: 'off', error: '' };
+  const found = claudeApp.detectCodex({ codexHome: config.CODEX_HOME, sessionsDir: config.CODEX_SESSIONS_DIR });
+  const on = hookSetup.codexInstalledCount(config.CODEX_HOOKS_FILE) > 0;
+  return {
+    installed: found.installed,
+    hooks: on ? 'on' : codexHookResult.status === 'failed' ? 'failed' : 'off',
+    error: codexHookResult.error,
   };
 }
 
@@ -1355,6 +1530,20 @@ function openSession(sessionId, opts) {
   if (openThrottled()) return;
   if (DEMO_MODE && !(opts && opts.force)) {
     log(`세션 열기 요청 (미리보기라 실제로 열지 않음): ${sessionId}`);
+    return;
+  }
+  if (claudeApp.isGeminiId(sessionId)) {
+    // Gemini CLI는 터미널 프로그램이라 세션을 여는 링크가 없다. 완료 표시만 확인 처리한다
+    // (gemini --resume으로 새 터미널을 띄우면 같은 세션이 두 번 열릴 수 있어 하지 않는다)
+    log(`Gemini 세션 클릭: 여는 방법이 없어 확인 처리만 함 (${sessionId})`);
+    if (!DEMO_MODE && tracker.acknowledgeSession(sessionId)) pushSummary(tracker.summary(Date.now()), true);
+    return;
+  }
+  if (claudeApp.isCodexId(sessionId)) {
+    const url = claudeApp.codexLink(sessionId);
+    log(`코덱스 세션 열기: ${url}`);
+    shell.openExternal(url).catch((e) => log(`코덱스 앱 열기 실패 (${url}): ${e.message}`));
+    if (!DEMO_MODE && tracker.acknowledgeSession(sessionId)) pushSummary(tracker.summary(Date.now()), true);
     return;
   }
   let link;
@@ -1477,7 +1666,217 @@ function onRendererReady() {
   applyBounds();
   sendPet();
   pushSummary(lastSummary, true);
+  sendUpdate();
   if (win && !win.isDestroyed() && !win.isVisible()) win.showInactive();
+}
+
+// ── 업데이트 ────────────────────────────────────────────────
+// 단계: idle → available → downloading → ready → (다시 시작) / full(받기 페이지) / failed. 안내만 하는 단계: latest, restarted, checkFailed
+
+// 업데이트 말풍선의 상태를 화면에 보낸다
+function sendUpdate() {
+  send('pet:update', Object.assign({ current: APP_VERSION }, update));
+}
+
+// 상태를 바꾸고 화면에 보낸다. noteMs를 주면 그 시간 뒤 알릴 것이 없는 상태로 돌아간다
+function setUpdate(next, noteMs) {
+  clearTimeout(updateNoteTimer);
+  update = next;
+  sendUpdate();
+  if (noteMs) updateNoteTimer = setTimeout(() => { if (update === next) setUpdate({ phase: 'idle' }); }, noteMs);
+}
+
+// 오류를 화면이 아는 사유 열쇠로 바꾼다
+function updateErrorCode(e) {
+  const code = e && e.code;
+  return ['network', 'http', 'host', 'size', 'checksum', 'zip', 'layout', 'rename'].includes(code) ? code : 'other';
+}
+
+// 새 버전을 확인한다. manual이면 메뉴에서 누른 것 (결과를 항상 알리고, "나중에"를 누른 버전도 다시 보여 준다)
+async function checkForUpdate(manual) {
+  if (updateBusy || DEMO_MODE) return;
+  if (['downloading', 'ready'].includes(update.phase)) { sendUpdate(); return; }
+  updateBusy = true;
+  try {
+    const info = await updater.checkLatest({
+      repo: config.UPDATE_REPO, current: APP_VERSION, allowedHosts: config.UPDATE_ALLOWED_HOSTS, timeoutMs: config.UPDATE_TIMEOUT_MS,
+    });
+    state.lastUpdateCheckAt = Date.now();
+    saveState();
+    log(`새 버전 확인: 최신 ${info.version}, 지금 ${APP_VERSION}${info.newer ? ' (새 버전 있음)' : ''}`);
+    if (!info.newer) {
+      if (manual) setUpdate({ phase: 'latest', version: APP_VERSION }, UPDATE_NOTE_MS);
+      return;
+    }
+    if (!manual && info.version === state.skippedVersion) return;
+    updateInfo = info;
+    setUpdate({ phase: 'available', version: info.version, canInstall: canInstallUpdate(info) });
+  } catch (e) {
+    log(`새 버전 확인 실패: ${e.message}`);
+    if (manual) setUpdate({ phase: 'checkFailed', reason: updateErrorCode(e) }, UPDATE_NOTE_MS);
+  } finally {
+    updateBusy = false;
+  }
+}
+
+// 이 실행이 받은 새 판으로 스스로 바꿀 수 있는지 (배포판이고, Release에 프로그램 묶음이 있어야 한다)
+function canInstallUpdate(info) {
+  return !!(info && info.appAsset && info.sumsAsset && updater.canSelfUpdate(config.APP_DIR));
+}
+
+// 새 판을 받아 app-next에 풀어 둔다
+async function downloadUpdate() {
+  if (updateBusy || !updateInfo) return;
+  if (!canInstallUpdate(updateInfo)) { openReleasePage(); return; }
+  updateBusy = true;
+  const version = updateInfo.version;
+  let lastSent = 0;
+  setUpdate({ phase: 'downloading', version, received: 0, total: updateInfo.appAsset.size || 0 });
+  try {
+    const result = await updater.prepareUpdate({
+      info: updateInfo, appDir: config.APP_DIR, electronVersion: process.versions.electron,
+      allowedHosts: config.UPDATE_ALLOWED_HOSTS, timeoutMs: config.UPDATE_DOWNLOAD_TIMEOUT_MS,
+      maxBytes: config.UPDATE_MAX_ZIP_BYTES, maxEntries: config.UPDATE_MAX_ENTRIES, userAgent: `ai-pet/${APP_VERSION}`,
+      onProgress: (received, total) => {
+        const t = Date.now();
+        if (t - lastSent < UPDATE_PROGRESS_MS) return;
+        lastSent = t;
+        update = { phase: 'downloading', version, received, total };
+        sendUpdate();
+      },
+    });
+    if (result.ok) {
+      log(`새 판 ${version}을 받아 둠 (${path.join(path.dirname(config.APP_DIR), updater.NEXT_DIR)})`);
+      setUpdate({ phase: 'ready', version });
+    } else {
+      log(`새 판 ${version}은 Electron ${result.needElectron}이 필요해 받기 페이지로 안내함 (지금 ${process.versions.electron})`);
+      setUpdate({ phase: 'full', version });
+    }
+  } catch (e) {
+    log(`새 판 받기 실패: ${e.message}`);
+    setUpdate({ phase: 'failed', version, reason: updateErrorCode(e) });
+  } finally {
+    updateBusy = false;
+  }
+}
+
+// Release 페이지를 브라우저로 연다 (GitHub 주소만)
+function openReleasePage() {
+  const url = updater.releasePageUrl(config.UPDATE_REPO, updateInfo && updateInfo.pageUrl);
+  if (!url) return;
+  shell.openExternal(url).catch((e) => log(`받기 페이지 열기 실패: ${e.message}`));
+  setUpdate({ phase: 'idle' });
+}
+
+// 받아 둔 새 판으로 바꾸고 다시 띄운다. 창을 모두 닫아 화면 프로세스가 프로그램 폴더를 놓게 한 뒤 폴더 이름을 바꾼다.
+// (app.exit는 will-quit을 부르지 않으므로 여기서 직접 한다.) 바꾸기에 실패하면 이전 판이 그대로 다시 뜬다
+function restartToUpdate() {
+  if (!updater.hasPrepared(config.APP_DIR)) { setUpdate({ phase: 'failed', version: update.version, reason: 'layout' }); return; }
+  log(`업데이트를 위해 다시 시작: ${APP_VERSION} → ${update.version || ''}`);
+  restartingForUpdate = true;
+  quitting = true;
+  clearTimeout(saveTimer);
+  for (const t of timers) clearInterval(t);
+  if (drag) stopDrag();
+  state.updatedFrom = APP_VERSION;
+  saveState();
+  if (tray && !tray.isDestroyed()) { try { tray.destroy(); } catch (_) { /* 아이콘 지우기 실패는 무시 */ } }
+  for (const w of BrowserWindow.getAllWindows()) { try { w.destroy(); } catch (_) { /* 이미 닫힘 */ } }
+  setTimeout(() => {
+    try {
+      // 프로그램 폴더 안을 작업 폴더로 잡고 있으면 윈도우에서 이름을 바꿀 수 없다
+      process.chdir(path.dirname(path.dirname(config.APP_DIR)));
+      updater.swapAppDir(config.APP_DIR);
+      log('프로그램 폴더를 새 판으로 바꿈');
+    } catch (e) {
+      log(`프로그램 폴더 바꾸기 실패 (이전 판으로 다시 뜸): ${e.message}`);
+      state.updatedFrom = '';
+      saveState();
+    }
+    try { app.relaunch({ args: relaunchArgs() }); } catch (e) { log(`다시 띄우기 등록 실패: ${e.message}`); }
+    app.exit(0);
+  }, RESTART_SWAP_DELAY_MS);
+}
+
+// 말풍선 단추를 눌렀을 때
+function onUpdateAction(action) {
+  switch (action) {
+    case 'install':
+    case 'retry':
+      downloadUpdate().catch((e) => log(`새 판 받기 오류: ${e.message}`));
+      return;
+    case 'later':
+      if (update.phase === 'available' && update.version) { state.skippedVersion = update.version; saveState(); }
+      setUpdate({ phase: 'idle' });
+      return;
+    case 'restart':
+      restartToUpdate();
+      return;
+    case 'open-page':
+      openReleasePage();
+      return;
+    case 'close':
+      // 받아 둔 판은 지우지 않는다. 다음에 시작할 때 다시 "준비가 끝났습니다"를 보여 준다
+      setUpdate({ phase: 'idle' });
+      return;
+    default:
+      log(`모르는 업데이트 동작: ${String(action).slice(0, 40)}`);
+  }
+}
+
+// 메뉴에서 새 버전 알림을 켜고 끈다
+function setUpdatesEnabled(enable) {
+  state.updates = !!enable;
+  saveState();
+  log(`새 버전 알림 ${state.updates ? '켬' : '끔'}`);
+  if (state.updates) maybeCheckForUpdate();
+}
+
+// 확인할 때가 됐으면 확인한다 (켜져 있고, 마지막 확인에서 하루가 지났을 때)
+function maybeCheckForUpdate() {
+  if (!state.updates || DEMO_MODE) return;
+  if (Date.now() - (state.lastUpdateCheckAt || 0) < config.UPDATE_CHECK_MS) return;
+  checkForUpdate(false).catch((e) => log(`새 버전 확인 오류: ${e.message}`));
+}
+
+// 시작할 때 업데이트 상태를 정리한다: 지난 흔적을 지우고, 방금 바뀌었으면 알리고, 받아 둔 판이 있으면 다시 보여 준다
+function startUpdates() {
+  if (DEMO_MODE) {
+    if (UPDATE_DEMO_ARG) update = demoUpdate(UPDATE_DEMO_ARG);
+    return;
+  }
+  try {
+    const removed = updater.cleanup(config.APP_DIR);
+    if (removed.length) log(`지난 업데이트 흔적 지움: ${removed.join(', ')}`);
+  } catch (e) {
+    log(`업데이트 흔적 정리 실패: ${e.message}`);
+  }
+  if (state.updatedFrom) {
+    if (state.updatedFrom !== APP_VERSION) setUpdate({ phase: 'restarted', version: APP_VERSION }, UPDATE_NOTE_MS);
+    log(`업데이트 후 시작: ${state.updatedFrom} → ${APP_VERSION}`);
+    state.updatedFrom = '';
+    saveState();
+  } else if (updater.hasPrepared(config.APP_DIR)) {
+    const next = updater.readReleaseInfo(path.join(path.dirname(config.APP_DIR), updater.NEXT_DIR)) || {};
+    if (updater.newerThan(next.version, APP_VERSION)) update = { phase: 'ready', version: next.version };
+  }
+  timers.push(setTimeout(maybeCheckForUpdate, config.UPDATE_FIRST_CHECK_MS));
+  timers.push(setInterval(maybeCheckForUpdate, UPDATE_TICK_MS));
+  if (CHECK_UPDATE_ARG) setTimeout(() => { checkForUpdate(true).catch((e) => log(`새 버전 확인 오류: ${e.message}`)); }, OPEN_ARG_DELAY_MS);
+  if (APPLY_UPDATE_ARG && update.phase === 'ready') setTimeout(() => onUpdateAction('restart'), OPEN_ARG_DELAY_MS * 2);
+}
+
+// 점검용: 미리보기에서 보여 줄 업데이트 말풍선
+function demoUpdate(phase) {
+  const version = '9.9.9';
+  switch (phase) {
+    case 'available': return { phase, version, canInstall: true };
+    case 'downloading': return { phase, version, received: 1200000, total: 1900000 };
+    case 'failed': return { phase, version, reason: 'network' };
+    case 'latest': return { phase, version: APP_VERSION };
+    case 'checkFailed': return { phase, reason: 'network' };
+    default: return { phase, version };
+  }
 }
 
 // 미리보기용 가짜 상태 목록을 만든다
@@ -1490,21 +1889,33 @@ function demoSteps() {
   const one = (v) => ({ primary: v, sessions: [v], total: 1, counts: Object.assign({}, empty, { [v.state]: 1 }) });
   // 세션 제목은 사용자가 쓴 글이라 언어를 따르지 않지만, 미리보기에서는 화면 언어에 맞춘 예시를 쓴다
   const en = lang() === 'en';
-  const titleA = en ? 'Build the desktop pet' : '클로드 펫 만들기';
+  const titleA = en ? 'Build the desktop pet' : 'AI 펫 만들기';
   const working = view('a', 'working', titleA, tr('tool.edit', 'pet.html'));
   const waiting = view('a', 'waiting', titleA, tr('session.approval', tr('tool.run', 'npm test')));
   const done = view('a', 'done', titleA, '', { endedAt: now, durationMs: 185000 });
   const failed = view('a', 'failed', titleA, tr('error.rate_limit'), { endedAt: now });
-  const other = view('b', 'working', en ? 'Weekly review draft' : '주간 리뷰 초안', tr('tool.read', 'weekly.pptx'));
-  const third = view('c', 'done', en ? 'Spec review' : '기획서 검토', '', { endedAt: now, durationMs: 64000 });
+  const other = view('gemini:b', 'working', en ? 'Weekly review draft' : '주간 리뷰 초안', tr('tool.read', 'weekly.pptx'), { source: 'gemini' });
+  const third = view('codex:c', 'done', en ? 'Spec review' : '기획서 검토', '', { endedAt: now, durationMs: 64000, source: 'codex' });
+  // 대표 세션 하나와 나머지 세션들로 요약을 만든다
+  const several = (primary, rest) => {
+    const list = [primary].concat(rest);
+    const counts = Object.assign({}, empty);
+    for (const v of list) counts[v.state]++;
+    return { primary, sessions: list, total: list.length, counts };
+  };
   return [
-    { label: 'idle', summary: { primary: null, sessions: [], total: 0, counts: empty } },
+    { label: 'idle', summary: { primary: null, sessions: [], total: 0, counts: empty }, update: UPDATE_DEMO_ARG ? null : undefined },
     { label: 'working', summary: one(working) },
     { label: 'waiting', summary: one(waiting), notify: 'waiting' },
     { label: 'done', summary: one(done), notify: 'done' },
     { label: 'failed', summary: one(failed), notify: 'failed' },
+    // 세 도구를 함께 쓸 때: 대표 세션이 코덱스·Gemini CLI면 말풍선 아랫줄 앞에 도구 이름이 붙는다
+    { label: 'codex-waiting', summary: several(view('codex:c', 'waiting', third.title, tr('session.question'), { source: 'codex' }), [working, other]), notify: 'waiting' },
+    { label: 'gemini-working', summary: several(other, [working, third]) },
+  ].concat(UPDATE_DEMO_ARG ? [{ label: `update-${UPDATE_DEMO_ARG}`, summary: one(other), update: demoUpdate(UPDATE_DEMO_ARG) }] : [], [
+    // 목록은 펼친 채로 남으므로 마지막에 둔다 (펼친 동안에는 업데이트 말풍선을 숨긴다)
     { label: 'list', summary: { primary: waiting, sessions: [waiting, third, other], total: 3, counts: { working: 1, waiting: 1, done: 1, failed: 0 }, demoOpenList: true } },
-  ];
+  ]);
 }
 
 // 점검용: 미리보기 단계마다 화면에서 대신 해 볼 동작 (마우스를 흉내 낸다)
@@ -1648,6 +2059,7 @@ function runDemo() {
   const show = () => {
     const step = steps[index % steps.length];
     pushSummary(step.summary, true);
+    if (step.update !== undefined) { update = step.update || { phase: 'idle' }; sendUpdate(); }
     if (step.notify) send('pet:notify', { kind: step.notify, title: (step.summary.primary && step.summary.primary.title) || '' });
     log(`미리보기 단계: ${step.label}`);
     // 점검용: 단계마다 클릭·끌기를 대신 해 보고 연결을 확인한다
@@ -1733,6 +2145,7 @@ function registerIpc() {
   ipcMain.on('pet:set-color', (_e, value) => setColor(value));
   ipcMain.on('pet:tray-icon', (_e, dataUrl) => onTrayIcon(dataUrl));
   ipcMain.on('pet:render-error', (_e, info) => onRenderError(info));
+  ipcMain.on('pet:update-action', (_e, action) => onUpdateAction(String(action || '')));
   // 펫 꾸미기 창 (크기와 색은 위의 pet:set-scale, pet:set-color로 온다)
   ipcMain.on('settings:ready', onSettingsReady);
   ipcMain.on('settings:apply-pet', (_e, key) => applyPetFromSettings(key));
@@ -1766,6 +2179,7 @@ function start() {
   createWindow();
   createTray();
   if (!DEMO_MODE) setTimeout(refreshAutostart, AUTOSTART_CHECK_DELAY_MS);
+  startUpdates();
 
   if (DEMO_MODE) {
     ipcMain.once('pet:ready', () => setTimeout(runDemo, 600));
@@ -1821,7 +2235,7 @@ function start() {
   screen.on('display-metrics-changed', relocate);
   screen.on('display-removed', relocate);
   screen.on('display-added', relocate);
-  log(`시작: 펫 ${currentPet ? currentPet.key : '없음'}, 찾은 펫 ${allPets.length}개, 훅 ${hooksInstalled ? '등록됨' : '없음'}, GPU 가속 ${gpuEnabled ? '켬' : '끔'}${DEMO_MODE ? ', 미리보기' : ''}`);
+  log(`시작: 버전 ${APP_VERSION}, 펫 ${currentPet ? currentPet.key : '없음'}, 찾은 펫 ${allPets.length}개, 훅 ${hooksInstalled ? '등록됨' : '없음'}, 코덱스 훅 ${codexHookResult.status}, Gemini 훅 ${geminiHookResult.status}, GPU 가속 ${gpuEnabled ? '켬' : '끔'}${DEMO_MODE ? ', 미리보기' : ''}`);
 }
 
 // ── 진입점 ──────────────────────────────────────────────────
@@ -1858,7 +2272,7 @@ if (!gotLock) {
 } else {
   // 실행 파일을 한 번 더 누르면 이미 떠 있다는 것을 알 수 있게 펫 꾸미기 창을 띄운다
   app.on('second-instance', () => { log('이미 실행 중이라 새 실행은 종료됨 (펫 꾸미기 창을 띄움)'); openSettings(); });
-  app.on('window-all-closed', () => app.quit());
+  app.on('window-all-closed', () => { if (!restartingForUpdate) app.quit(); });
   app.on('before-quit', () => {
     quitting = true;
     for (const t of timers) clearInterval(t);

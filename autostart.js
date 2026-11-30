@@ -16,7 +16,7 @@ const { spawnSync } = require('child_process');
 // ── 설정 상수 ───────────────────────────────────────────────
 const WIN_RUN_SUBKEY = 'Software\\Microsoft\\Windows\\CurrentVersion\\Run';
 const WIN_RUN_KEY = `HKCU\\${WIN_RUN_SUBKEY}`;
-const WIN_VALUE_NAME = 'ClaudePet';
+const WIN_VALUE_NAME = 'ClaudePet';   // 옛 이름 그대로 둔다. 바꾸면 이미 켠 사용자의 옛 항목이 남는다
 const MAC_AGENT_LABEL = 'com.claude-pet.autostart';
 const REG_TIMEOUT_MS = 10000;
 const PS_TIMEOUT_MS = 20000;              // 파워셸 실행 한도

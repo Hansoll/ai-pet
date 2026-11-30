@@ -210,3 +210,82 @@ test('실행 파일 훅은 UserPromptSubmit에 등록하지 않는다 (Electron�
   assert.equal(hooks.countHooks(saved), hooks.APP_HOOK_EVENTS.length);
   assert.equal(hooks.ensureHooks(hooks.buildAppHandler(exe, ''), file, hooks.APP_HOOK_EVENTS).changed, false);
 });
+
+// ── 코덱스 훅 ──────────────────────────────────────────────
+
+test('코덱스 훅: 코덱스 폴더가 있으면 승인 요청 훅 하나와 실행 파일을 만들고, 다른 훅은 그대로 둔다', (t) => {
+  const dir = tempDir(t);
+  const codexHome = path.join(dir, '.codex');
+  fs.mkdirSync(codexHome);
+  const file = path.join(codexHome, 'hooks.json');
+  const other = { type: 'command', command: 'python3 policy.py', timeout: 30 };
+  fs.writeFileSync(file, JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [other] }] } }));
+  const launcherFile = path.join(dir, '.claude-pet', process.platform === 'win32' ? 'codex-hook.cmd' : 'codex-hook.sh');
+  const handler = hooks.buildHandler(process.execPath, HOOK_SCRIPT);
+  handler.args.push('--codex');
+  const opts = { handler, file, launcherFile, codexHome };
+  const first = hooks.ensureCodexHooks(opts);
+  assert.equal(first.changed, true);
+  assert.ok(first.backup && fs.existsSync(first.backup), '바꾸기 전 설정을 백업한다');
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.deepEqual(saved.hooks.PreToolUse, [{ matcher: 'Bash', hooks: [other] }]);
+  assert.equal(saved.hooks.PermissionRequest.length, 1);
+  assert.deepEqual(Object.keys(saved.hooks.PermissionRequest[0].hooks[0]).sort(), ['command', 'timeout', 'type'], '코덱스 문서의 예시에 있는 항목만 쓴다');
+  assert.equal(hooks.codexInstalledCount(file), 1);
+  assert.ok(fs.readFileSync(launcherFile, 'utf8').includes('--codex'));
+  // 다시 불러도 바꾸지 않는다 (코덱스의 훅 승인이 유지된다)
+  const second = hooks.ensureCodexHooks(opts);
+  assert.equal(second.changed, false);
+  assert.equal(second.launcherChanged, false);
+  // 지우면 우리 것만 지운다
+  assert.equal(hooks.removeCodexHooks(file), 1);
+  const after = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.deepEqual(after.hooks, { PreToolUse: [{ matcher: 'Bash', hooks: [other] }] });
+});
+
+test('코덱스 훅: 코덱스가 없으면 아무것도 만들지 않고, 설정이 깨져 있으면 건드리지 않는다', (t) => {
+  const dir = tempDir(t);
+  const handler = hooks.buildHandler(process.execPath, HOOK_SCRIPT);
+  const missing = hooks.ensureCodexHooks({ handler, codexHome: path.join(dir, 'none'), file: path.join(dir, 'none', 'hooks.json'), launcherFile: path.join(dir, 'l.cmd') });
+  assert.equal(missing.skipped, true);
+  assert.ok(!fs.existsSync(path.join(dir, 'l.cmd')));
+  const codexHome = path.join(dir, '.codex');
+  fs.mkdirSync(codexHome);
+  const file = path.join(codexHome, 'hooks.json');
+  fs.writeFileSync(file, '{ broken');
+  assert.throws(() => hooks.ensureCodexHooks({ handler, codexHome, file, launcherFile: path.join(dir, 'l.cmd') }), /JSON/);
+  assert.equal(fs.readFileSync(file, 'utf8'), '{ broken');
+});
+
+test('코덱스 훅 실행 파일: 윈도우는 홈 폴더를 %USERPROFILE%로 바꾸고, 남은 한글이 있으면 UTF-8로 읽게 한다', () => {
+  const home = String.raw`C:\Users\홍길동`;
+  const handler = { command: home + String.raw`\.claude-pet\runtime\electron.exe`, args: [home + String.raw`\OneDrive\클로드 펫`, '--claude-pet-hook', '--codex'] };
+  const win = hooks.codexLauncherText(handler, 'win32', home);
+  assert.ok(win.startsWith('@echo off\r\n'));
+  assert.ok(win.includes(String.raw`"%USERPROFILE%\.claude-pet\runtime\electron.exe" "%USERPROFILE%\OneDrive\클로드 펫" "--claude-pet-hook" "--codex"`));
+  assert.ok(win.includes('chcp 65001 >nul'), '경로에 한글이 남아 있으면 코드 페이지를 바꾼다');
+  const ascii = hooks.codexLauncherText({ command: String.raw`C:\Users\me\ClaudePet.exe`, args: ['--claude-pet-hook'] }, 'win32', String.raw`C:\Users\me`);
+  assert.ok(ascii.includes(String.raw`"%USERPROFILE%\ClaudePet.exe"`));
+  assert.ok(!ascii.includes('chcp'));
+  const mac = hooks.codexLauncherText({ command: '/Applications/Claude Pet/Electron', args: ["it's", '--codex'] }, 'darwin', '');
+  assert.ok(mac.startsWith('#!/bin/sh\n'));
+  assert.ok(mac.includes(String.raw`'/Applications/Claude Pet/Electron' 'it'\''s' '--codex' >/dev/null 2>&1`));
+  const spaced = String.raw`C:\Users\a b\.claude-pet\codex-hook.cmd`;
+  assert.equal(hooks.codexCommandFor(spaced), `"${spaced}"`);
+  const plain = String.raw`C:\Users\me\.claude-pet\codex-hook.cmd`;
+  assert.ok(hooks.isOurCodexHandler(hooks.buildCodexHandler(plain)));
+  assert.ok(!hooks.isOurHandler(hooks.buildCodexHandler(plain)), 'Claude 훅 지우기가 코덱스 훅을 건드리지 않는다');
+});
+
+test('훅 스크립트: --codex로 불리면 이벤트에 출처를 적고, 명령 배열은 마지막 조각을 남긴다', (t) => {
+  const home = tempDir(t);
+  const input = JSON.stringify({ hook_event_name: 'PermissionRequest', session_id: 'abc-1', tool_name: 'exec_command', tool_input: { cmd: ['pwsh', '-Command', 'npm test'] } });
+  const env = Object.assign({}, process.env, { USERPROFILE: home, HOME: home });
+  const run = spawnSync(process.execPath, [HOOK_SCRIPT, '--codex'], { input, env, encoding: 'utf8' });
+  assert.equal(run.status, 0);
+  assert.equal(run.stdout, '');
+  const ev = JSON.parse(fs.readFileSync(path.join(home, '.claude-pet', 'events.jsonl'), 'utf8').trim());
+  assert.equal(ev.source, 'codex');
+  assert.equal(ev.tool_input.cmd, 'npm test');
+  assert.equal(hookEvent.toEvent({ hook_event_name: 'Stop', session_id: 'x' }).source, undefined, 'Claude 훅에는 출처를 적지 않는다');
+});

@@ -1,5 +1,5 @@
 #!/bin/bash
-# 맥용 실행 파일. 더블클릭하면 클로드 펫을 띄운다.
+# 맥용 실행 파일. 더블클릭하면 AI 펫을 띄운다.
 cd "$(dirname "$0")" || exit 1
 if ! command -v node >/dev/null 2>&1; then
   echo "Node.js가 설치되어 있지 않습니다. https://nodejs.org 에서 설치한 뒤 다시 실행하세요."

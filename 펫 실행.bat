@@ -1,5 +1,5 @@
 @echo off
-rem Windows launcher for Claude Pet. Double-click to start the pet.
+rem Windows launcher for AI Pet. Double-click to start the pet.
 cd /d "%~dp0"
 where node >nul 2>nul
 if errorlevel 1 (

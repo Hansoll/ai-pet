@@ -12,7 +12,17 @@ const DEFAULTS = {
   STARTUP_TAIL_BYTES: 512 * 1024,
   MAX_READ_BYTES_PER_POLL: 8 * 1024 * 1024,
   MAX_LINE_BYTES: 16 * 1024 * 1024,
+  CODEX_RECENT_DAYS: 3,
+  CODEX_DEEP_SCAN_MS: 60 * 1000,
+  CODEX_INDEX_TAIL_BYTES: 256 * 1024,
 };
+// 코덱스 기록 파일 이름: rollout-<시각>-<세션 ID>.jsonl (오래된 기록은 .jsonl.zst로 압축되므로 읽지 않는다)
+const CODEX_FILE_PATTERN = /^rollout-.+-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
+const DAY_MS = 24 * 60 * 60 * 1000;
+// Gemini CLI 기록 파일 이름: session-<시각>-<짧은 ID>.jsonl (보조 에이전트 기록은 chats 아래 하위 폴더라 보지 않는다)
+const GEMINI_FILE_PATTERN = /^session-.+\.jsonl$/;
+const GEMINI_HEAD_BYTES = 64 * 1024;          // 첫 줄(세션 정보)을 찾을 때 읽는 앞부분 크기
+const SESSION_ID_PATTERN = /^[0-9A-Za-z][0-9A-Za-z_-]{5,99}$/;
 const TRANSCRIPT_EXT = '.jsonl';
 const MAX_LOGGED_PARSE_FAILURES = 5;
 const NEWLINE = 0x0a;
@@ -161,28 +171,14 @@ class TranscriptWatcher {
     }
     for (const d of projectDirs) {
       if (!d.isDirectory()) continue;
-      const projectDir = path.join(this.dir, d.name);
-      let entries;
-      try {
-        entries = fs.readdirSync(projectDir, { withFileTypes: true });
-      } catch (e) {
-        this.log(`프로젝트 기록 폴더 읽기 실패 (${projectDir}): ${e.message}`);
-        continue;
-      }
-      for (const f of entries) {
-        if (!f.isFile() || !f.name.endsWith(TRANSCRIPT_EXT)) continue;
-        const file = path.join(projectDir, f.name);
-        if (this.files.has(file)) continue;
-        let stat;
-        try { stat = fs.statSync(file); } catch (_) { continue; }   // 훑는 사이 지워진 파일
-        if (now - stat.mtimeMs > this.cfg.ACTIVE_FILE_WINDOW_MS) continue;
-        this._track(file, stat, now);
-      }
+      this._scanDir(path.join(this.dir, d.name), now, (name) => name.endsWith(TRANSCRIPT_EXT));
     }
   }
 
   // 파일 하나를 추적 목록에 넣는다
   _track(file, stat, now) {
+    const sessionId = this._sessionIdFor(file);
+    if (!sessionId) return;                  // 세션 ID를 아직 알 수 없는 파일은 다음에 훑을 때 다시 본다
     let offset;
     let replaying;
     if (!this.started) {
@@ -207,7 +203,194 @@ class TranscriptWatcher {
       maxLineBytes: this.cfg.MAX_LINE_BYTES,
     });
     reader.mtimeMs = stat.mtimeMs;
-    this.files.set(file, { reader, sessionId: path.basename(file, TRANSCRIPT_EXT), replaying });
+    this.files.set(file, { reader, sessionId, replaying });
+  }
+
+  // 기록 파일의 세션 ID (Claude는 파일 이름 그대로)
+  _sessionIdFor(file) {
+    return path.basename(file, TRANSCRIPT_EXT);
+  }
+
+  // 폴더 하나의 기록 파일을 추적 목록에 넣는다. accept(이름)이 거짓인 파일은 건너뛴다
+  _scanDir(dir, now, accept) {
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch (e) {
+      if (e.code !== 'ENOENT') this.log(`기록 폴더 읽기 실패 (${dir}): ${e.message}`);
+      return;
+    }
+    for (const f of entries) {
+      if (!f.isFile() || !accept(f.name)) continue;
+      const file = path.join(dir, f.name);
+      if (this.files.has(file)) continue;
+      let stat;
+      try { stat = fs.statSync(file); } catch (_) { continue; }   // 훑는 사이 지워진 파일
+      if (now - stat.mtimeMs > this.cfg.ACTIVE_FILE_WINDOW_MS) continue;
+      this._track(file, stat, now);
+    }
+  }
+}
+
+// 날짜를 코덱스 기록 폴더의 "연/월/일" 조각으로 바꾼다 (지역 시각 기준과 세계 표준시 기준)
+function dayParts(time) {
+  const d = new Date(time);
+  const p = (v) => String(v).padStart(2, '0');
+  return [
+    [String(d.getFullYear()), p(d.getMonth() + 1), p(d.getDate())],
+    [String(d.getUTCFullYear()), p(d.getUTCMonth() + 1), p(d.getUTCDate())],
+  ];
+}
+
+// 폴더 안의 하위 폴더 이름 (숫자로 된 것만)
+function numberDirs(dir) {
+  try {
+    return fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory() && /^\d+$/.test(d.name)).map((d) => d.name);
+  } catch (_) {
+    return [];
+  }
+}
+
+// 코덱스 세션 기록 폴더(<CODEX_HOME>/sessions/연/월/일/)를 감시한다. 세션 ID 앞에 prefix를 붙여 Claude 세션과 구분한다
+class CodexWatcher extends TranscriptWatcher {
+  // opts: { dir, config, log, prefix }
+  constructor(opts) {
+    super(opts);
+    this.prefix = (opts && opts.prefix) || 'codex:';
+    this.lastDeepScan = 0;
+  }
+
+  _sessionIdFor(file) {
+    const m = CODEX_FILE_PATTERN.exec(path.basename(file));
+    return m ? this.prefix + m[1].toLowerCase() : null;
+  }
+
+  // 평소에는 최근 며칠 폴더만 훑고, 가끔 모든 날짜 폴더를 훑는다 (예전 대화를 이어 쓰면 옛 날짜 폴더의 파일이 다시 쓰인다)
+  _fullScan(now) {
+    for (const [file, info] of Array.from(this.files.entries())) {
+      if (info.reader.mtimeMs && now - info.reader.mtimeMs > this.cfg.ACTIVE_FILE_WINDOW_MS) this.files.delete(file);
+    }
+    const accept = (name) => CODEX_FILE_PATTERN.test(name);
+    const deep = !this.started || now - this.lastDeepScan >= this.cfg.CODEX_DEEP_SCAN_MS;
+    if (deep) {
+      this.lastDeepScan = now;
+      for (const y of numberDirs(this.dir)) {
+        for (const m of numberDirs(path.join(this.dir, y))) {
+          for (const d of numberDirs(path.join(this.dir, y, m))) this._scanDir(path.join(this.dir, y, m, d), now, accept);
+        }
+      }
+      return;
+    }
+    const seen = new Set();
+    for (let k = 0; k < this.cfg.CODEX_RECENT_DAYS; k++) {
+      for (const parts of dayParts(now - k * DAY_MS)) {
+        const dir = path.join(this.dir, ...parts);
+        if (seen.has(dir)) continue;
+        seen.add(dir);
+        this._scanDir(dir, now, accept);
+      }
+    }
+  }
+}
+
+// 파일 첫 줄을 JSON으로 읽는다. 아직 줄바꿈이 없거나 깨졌으면 null
+function readFirstLine(file, maxBytes) {
+  let fd = null;
+  try {
+    fd = fs.openSync(file, 'r');
+    const buf = Buffer.alloc(maxBytes);
+    const got = fs.readSync(fd, buf, 0, maxBytes, 0);
+    const nl = buf.subarray(0, got).indexOf(NEWLINE);
+    if (nl <= 0) return null;
+    return JSON.parse(buf.toString('utf8', 0, nl));
+  } catch (_) {
+    return null;
+  } finally {
+    if (fd !== null) { try { fs.closeSync(fd); } catch (_) { /* 닫기 실패는 무시 */ } }
+  }
+}
+
+// Gemini CLI 세션 기록 폴더(~/.gemini/tmp/<프로젝트>/chats/)를 감시한다.
+// 파일 이름에는 세션 ID의 앞 8글자만 있어서, 첫 줄(세션 정보)의 sessionId를 읽어 prefix를 붙인다
+class GeminiWatcher extends TranscriptWatcher {
+  // opts: { dir, config, log, prefix }
+  constructor(opts) {
+    super(opts);
+    this.prefix = (opts && opts.prefix) || 'gemini:';
+    this.ids = new Map();                    // 파일 → 세션 ID
+  }
+
+  _sessionIdFor(file) {
+    if (this.ids.has(file)) return this.ids.get(file);
+    const head = readFirstLine(file, GEMINI_HEAD_BYTES);
+    const id = head && typeof head.sessionId === 'string' && SESSION_ID_PATTERN.test(head.sessionId) ? this.prefix + head.sessionId.toLowerCase() : null;
+    if (id) this.ids.set(file, id);
+    return id;
+  }
+
+  _fullScan(now) {
+    for (const [file, info] of Array.from(this.files.entries())) {
+      if (info.reader.mtimeMs && now - info.reader.mtimeMs > this.cfg.ACTIVE_FILE_WINDOW_MS) { this.files.delete(file); this.ids.delete(file); }
+    }
+    let projects;
+    try {
+      projects = fs.readdirSync(this.dir, { withFileTypes: true });
+    } catch (e) {
+      if (e.code !== 'ENOENT') this.log(`Gemini 기록 폴더 읽기 실패 (${this.dir}): ${e.message}`);
+      return;
+    }
+    for (const d of projects) {
+      if (d.isDirectory()) this._scanDir(path.join(this.dir, d.name, 'chats'), now, (name) => GEMINI_FILE_PATTERN.test(name));
+    }
+  }
+}
+
+// 코덱스 세션 제목 파일(session_index.jsonl)을 이어 읽는다: [{ id, name }]
+class CodexIndexReader {
+  // opts: { file, config, log }
+  constructor(opts) {
+    const o = opts || {};
+    this.file = o.file;
+    this.cfg = Object.assign({}, DEFAULTS, o.config || {});
+    this.log = typeof o.log === 'function' ? o.log : () => {};
+    this.reader = null;
+  }
+
+  poll() {
+    if (!this.reader) {
+      let stat;
+      try {
+        stat = fs.statSync(this.file);
+      } catch (e) {
+        if (e.code !== 'ENOENT') this.log(`코덱스 제목 파일 확인 실패 (${this.file}): ${e.message}`);
+        return [];
+      }
+      // 처음에는 끝부분만 읽는다 (최근 세션의 제목이면 충분하다)
+      const offset = Math.max(0, stat.size - this.cfg.CODEX_INDEX_TAIL_BYTES);
+      this.reader = new TailReader(this.file, {
+        offset,
+        skipPartial: offset > 0,
+        maxReadBytes: this.cfg.MAX_READ_BYTES_PER_POLL,
+        maxLineBytes: 64 * 1024,
+      });
+    }
+    let lines;
+    try {
+      lines = this.reader.readLines();
+    } catch (e) {
+      this.log(e.message);
+      return [];
+    }
+    if (this.reader.missing) { this.reader = null; return []; }
+    const out = [];
+    for (const line of lines) {
+      let rec;
+      try { rec = JSON.parse(line); } catch (_) { continue; }
+      if (rec && typeof rec.id === 'string' && typeof rec.thread_name === 'string' && rec.thread_name.trim()) {
+        out.push({ id: rec.id.toLowerCase(), name: rec.thread_name });
+      }
+    }
+    return out;
   }
 }
 
@@ -260,4 +443,4 @@ class HookEventReader {
   }
 }
 
-module.exports = { TailReader, TranscriptWatcher, HookEventReader };
+module.exports = { TailReader, TranscriptWatcher, HookEventReader, CodexWatcher, CodexIndexReader, GeminiWatcher, CODEX_FILE_PATTERN, GEMINI_FILE_PATTERN };

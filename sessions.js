@@ -19,7 +19,15 @@ const DEFAULTS = {
   LIST_MAX: 6,
   NOTIFY_FRESH_MS: 60 * 1000,      // 이보다 오래된 사건은 알리지 않음 (지난 기록을 되짚을 때 오알림 방지)
   DUPLICATE_START_MS: 5 * 1000,    // 훅과 기록이 같은 턴 시작을 두 번 알릴 때 무시하는 간격
+  CODEX_SESSION_PREFIX: 'codex:',  // 코덱스 세션 ID 앞에 붙는 글자 (config.js와 같은 값)
+  GEMINI_SESSION_PREFIX: 'gemini:',  // Gemini CLI 세션 ID 앞에 붙는 글자 (config.js와 같은 값)
 };
+// Gemini CLI 도구 호출이 끝났음을 뜻하는 상태 (이 상태로 바뀌면 승인 대기가 풀린 것이다)
+const GEMINI_DONE_STATUS = new Set(['success', 'error', 'cancelled', 'canceled', 'completed', 'failed']);
+// 코덱스에서 답을 기다리며 멈추는 도구 (비동기로 묻는 도구는 턴이 끝날 때 질문이 남아 있는지로 판단한다)
+const CODEX_WAIT_CALLS = new Set(['request_user_input']);
+// 코덱스의 명령 실행 도구
+const CODEX_RUN_TOOLS = new Set(['exec', 'exec_command', 'shell', 'shell_command', 'local_shell', 'unified_exec']);
 // 사용자의 답을 기다리는 도구와 그때 보여 줄 문구의 열쇠
 const WAIT_TOOLS = {
   AskUserQuestion: 'session.question',
@@ -27,8 +35,8 @@ const WAIT_TOOLS = {
 };
 // 턴이 끝났음을 뜻하는 종료 사유
 const END_REASONS = new Set(['end_turn', 'stop_sequence', 'refusal']);
-// 사용자 확인이 필요하다는 알림 유형
-const WAIT_NOTIFICATIONS = new Set(['permission_prompt', 'elicitation_dialog', 'elicitation_url_dialog', 'agent_needs_input']);
+// 사용자 확인이 필요하다는 알림 유형 (ToolPermission은 Gemini CLI)
+const WAIT_NOTIFICATIONS = new Set(['permission_prompt', 'elicitation_dialog', 'elicitation_url_dialog', 'agent_needs_input', 'ToolPermission']);
 // 대표 세션을 고를 때의 우선순위 (코덱스 펫과 같은 순서)
 const PRIORITY = { waiting: 4, failed: 3, done: 2, working: 1, idle: 0 };
 const TOOLTIP_MAX_CHARS = 120;            // 알림 영역 아이콘 설명의 최대 길이 (윈도우 한도는 127자)
@@ -100,6 +108,79 @@ function describeTool(name, input) {
   return L('tool.other', clip(n, 28) || L('tool.running'));
 }
 
+// 코덱스 도구 호출을 한 줄 설명으로 바꾼다. args는 JSON 글(function_call), 날 글(custom_tool_call) 또는 객체(훅)
+function describeCodexTool(name, args) {
+  const n = String(name || '');
+  let input = {};
+  if (args && typeof args === 'object') input = args;
+  else if (typeof args === 'string' && args.trim().startsWith('{')) { try { input = JSON.parse(args); } catch (_) { input = {}; } }
+  const commandText = (value) => (Array.isArray(value) ? value[value.length - 1] : value);
+  if (CODEX_RUN_TOOLS.has(n)) {
+    const cmd = commandText(input.cmd || input.command);
+    return L('tool.run', clip(typeof cmd === 'string' ? cmd : '', 34) || L('tool.command'));
+  }
+  if (n === 'apply_patch') {
+    const text = typeof args === 'string' ? args : String(input.input || input.patch || input.command || '');
+    const m = /\*\*\* (?:Update|Add|Delete) File: ([^\r\n]+)/.exec(text);
+    return L('tool.edit', clip(baseName(m ? m[1].trim() : ''), 30) || L('tool.file'));
+  }
+  if (n === 'web_search' || n === 'web_search_call') return L('tool.webSearch', clip(input.query, 28) || L('tool.query'));
+  if (n === 'view_image') return L('tool.read', clip(baseName(input.path), 30) || L('tool.file'));
+  if (n === 'update_plan') return L('tool.todo');
+  if (n === 'request_user_input' || n === 'request_user_input_async') return L('session.question');
+  if (n.startsWith('mcp__')) {
+    const parts = n.split('__');
+    return L('tool.other', clip(parts[parts.length - 1], 28));
+  }
+  return L('tool.other', clip(n, 28) || L('tool.running'));
+}
+
+// Gemini CLI 도구 호출을 한 줄 설명으로 바꾼다
+function describeGeminiTool(name, args) {
+  const n = String(name || '');
+  const a = args && typeof args === 'object' ? args : {};
+  const file = clip(baseName(a.file_path || a.absolute_path || a.path), 30);
+  switch (n) {
+    case 'run_shell_command':
+      return L('tool.run', clip(a.description || a.command, 34) || L('tool.command'));
+    case 'replace':
+    case 'edit':
+      return L('tool.edit', file || L('tool.file'));
+    case 'write_file':
+      return L('tool.write', file || L('tool.file'));
+    case 'read_file':
+    case 'read_many_files':
+      return L('tool.read', file || L('tool.file'));
+    case 'glob':
+    case 'grep':
+    case 'search_file_content':
+    case 'list_directory':
+      return L('tool.search', clip(a.pattern || a.dir_path || a.path, 30) || L('tool.file'));
+    case 'google_web_search':
+      return L('tool.webSearch', clip(a.query, 28) || L('tool.query'));
+    case 'web_fetch':
+      return L('tool.webFetch', clip(a.prompt, 28) || L('tool.page'));
+    case 'write_todos':
+      return L('tool.todo');
+    default:
+      if (n.startsWith('mcp_')) return L('tool.other', clip(n.split('_').slice(2).join('_') || n, 28));
+      return L('tool.other', clip(n, 28) || L('tool.running'));
+  }
+}
+
+// Gemini CLI 메시지 내용(문자열 또는 조각 배열)의 글을 모은다
+function geminiText(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content.map((p) => (typeof p === 'string' ? p : p && typeof p.text === 'string' ? p.text : '')).filter(Boolean).join('\n');
+}
+
+// 코덱스 기록 항목(item)의 글을 모은다
+function codexItemText(item) {
+  if (!item || !Array.isArray(item.content)) return '';
+  return item.content.filter((c) => c && typeof c.text === 'string').map((c) => c.text).join('\n');
+}
+
 // 메시지 본문에서 글자만 모은다
 function extractText(content) {
   if (typeof content === 'string') return content;
@@ -135,6 +216,7 @@ class SessionTracker {
     if (!s) {
       s = {
         id,
+        source: id.startsWith(this.cfg.CODEX_SESSION_PREFIX) ? 'codex' : id.startsWith(this.cfg.GEMINI_SESSION_PREFIX) ? 'gemini' : 'claude',
         customTitle: '',
         hookTitle: '',
         summaryTitle: '',
@@ -147,6 +229,7 @@ class SessionTracker {
         durationMs: null,
         acknowledged: false,
         pendingTools: new Map(),
+        codexQuestion: false,    // 코덱스: 이번 턴의 마지막 답에 사용자에게 묻는 질문이 있는지
         pendingEndAt: null,
         pendingEndReplay: false,
         waiting: null,
@@ -373,14 +456,21 @@ class SessionTracker {
     const now = opts && Number.isFinite(opts.now) ? opts.now : Date.now();
     const replay = !!(opts && opts.replay);
     const ts = Number.isFinite(ev.ts) ? ev.ts : now;
-    if (ev.event === 'SessionEnd') { this.sessions.delete(ev.session_id); return; }
-    const s = this._get(ev.session_id, now);
+    const codex = ev.source === 'codex';
+    const gemini = ev.source === 'gemini';
+    const id = codex ? this.cfg.CODEX_SESSION_PREFIX + ev.session_id.toLowerCase()
+      : gemini ? this.cfg.GEMINI_SESSION_PREFIX + ev.session_id.toLowerCase()
+        : ev.session_id;
+    if (ev.event === 'SessionEnd') { this.sessions.delete(id); return; }
+    const s = this._get(id, now);
     if (typeof ev.cwd === 'string' && ev.cwd) s.cwd = ev.cwd;
     if (typeof ev.session_title === 'string' && ev.session_title) s.hookTitle = clip(ev.session_title, 40);
     switch (ev.event) {
       case 'UserPromptSubmit':
+      case 'BeforeAgent':            // Gemini CLI의 턴 시작
         this._startTurn(s, ts);
         return;
+      case 'AfterAgent':             // Gemini CLI의 턴 끝
       case 'Stop':
         if (this._isStale(s, ts)) return;
         this._finish(s, 'done', ts, '', now, replay);
@@ -393,7 +483,9 @@ class SessionTracker {
         if (this._isStale(s, ts)) return;
         {
           // 훅이 남긴 입력이 있으면 화면 언어로 설명을 만들고, 없으면(예전 훅) 훅이 만든 설명을 쓴다
-          const detail = ev.tool_input && typeof ev.tool_input === 'object' && ev.tool_name
+          const detail = codex
+            ? describeCodexTool(ev.tool_name, ev.tool_input)
+            : ev.tool_input && typeof ev.tool_input === 'object' && ev.tool_name
             ? describeTool(ev.tool_name, ev.tool_input)
             : clip(ev.tool_detail, 34) || clip(ev.tool_name, 28) || L('tool.tool');
           this._wait(s, ts, L('session.approval', detail), ev.tool_name, now, replay);
@@ -415,6 +507,137 @@ class SessionTracker {
       default:
         return;
     }
+  }
+
+  // 코덱스 세션 기록 한 줄을 반영한다. opts: { now, replay }
+  // 형식은 공개 문서가 없어 실제 기록에서 본 줄 종류만 쓴다. 모르는 줄은 무시한다
+  applyCodex(sessionId, rec, opts) {
+    if (!sessionId || !rec || typeof rec !== 'object') return;
+    const now = opts && Number.isFinite(opts.now) ? opts.now : Date.now();
+    const replay = !!(opts && opts.replay);
+    const p = rec.payload && typeof rec.payload === 'object' ? rec.payload : {};
+    const s = this._get(sessionId, now);
+    const ts = timeOf(rec, now);
+    if (rec.type === 'session_meta' || rec.type === 'turn_context') {
+      if (typeof p.cwd === 'string' && p.cwd) s.cwd = p.cwd;
+      return;
+    }
+    const active = s.state === 'working' || s.state === 'waiting';
+    if (rec.type === 'event_msg') {
+      switch (p.type) {
+        case 'task_started':
+          this._startTurn(s, ts);
+          s.codexQuestion = false;
+          return;
+        case 'task_complete':
+          if (this._isStale(s, ts) || !active) return;
+          if (s.codexQuestion) {
+            // 답에 질문이 남아 있으면 끝난 것이 아니라 사용자의 답을 기다리는 것이다
+            s.codexQuestion = false;
+            this._wait(s, ts, L('session.question'), null, now, replay);
+          } else {
+            this._finish(s, 'done', ts, '', now, replay);
+          }
+          return;
+        case 'turn_aborted':
+          if (active) this._toIdle(s, ts);
+          return;
+        case 'error':
+          if (this._isStale(s, ts) || !active) return;
+          this._finish(s, 'failed', ts, clip(p.message, 60) || L('session.apiError'), now, replay);
+          return;
+        case 'item_started':
+        case 'item_completed': {
+          const item = p.item && typeof p.item === 'object' ? p.item : {};
+          if (item.type === 'UserMessage' && !s.lastPrompt) {
+            const text = codexItemText(item).trim();
+            if (text) s.lastPrompt = clip(text, 40);
+          } else if (item.type === 'AgentMessage' && Array.isArray(item.questions) && item.questions.length) {
+            s.codexQuestion = true;
+          } else if (p.type === 'item_started' && item.type === 'CommandExecution' && s.state === 'working' && !this._isStale(s, ts)) {
+            const cmd = Array.isArray(item.command) ? item.command[item.command.length - 1] : item.command;
+            this._resume(s, ts, L('tool.run', clip(typeof cmd === 'string' ? cmd : '', 34) || L('tool.command')));
+          }
+          return;
+        }
+        default:
+          return;
+      }
+    }
+    if (rec.type !== 'response_item' || !active || this._isStale(s, ts)) return;
+    const kind = String(p.type || '');
+    if (kind.endsWith('_call')) {
+      if (CODEX_WAIT_CALLS.has(p.name)) { this._wait(s, ts, L('session.question'), p.name, now, replay); return; }
+      // 승인을 기다리는 중이면 그 표시를 그대로 두고, 작업 중이면 설명만 바꾼다
+      if (s.state === 'working') this._resume(s, ts, describeCodexTool(p.name, p.arguments != null ? p.arguments : p.input));
+    } else if (kind.endsWith('_call_output')) {
+      this._resume(s, ts, L('session.thinking'));
+    } else if (kind === 'reasoning') {
+      if (s.state === 'working') this._resume(s, ts, L('session.thinking'));
+    } else if (kind === 'message' && p.role === 'assistant') {
+      if (s.state === 'working') this._resume(s, ts, L('session.answering'));
+    }
+  }
+
+  // Gemini CLI 세션 기록 한 줄을 반영한다. opts: { now, replay }
+  // 줄 종류: 세션 정보(첫 줄), 메시지(type: user, gemini, info, warning, error), {$set: 세션 정보 바꿈}, {$patch: 메시지 고침}, {$rewindTo}
+  // 턴이 끝났다는 줄은 없다. 훅(AfterAgent)이 있으면 바로, 없으면 도구 호출 없는 답 뒤에 잠시(END_GRACE_MS) 조용하면 완료로 본다
+  applyGemini(sessionId, rec, opts) {
+    if (!sessionId || !rec || typeof rec !== 'object') return;
+    const now = opts && Number.isFinite(opts.now) ? opts.now : Date.now();
+    const replay = !!(opts && opts.replay);
+    const s = this._get(sessionId, now);
+    const meta = rec.$set && typeof rec.$set === 'object' ? rec.$set : (typeof rec.sessionId === 'string' && !rec.type ? rec : null);
+    if (meta) {
+      if (typeof meta.summary === 'string' && meta.summary.trim()) s.customTitle = clip(meta.summary, 40);
+      return;
+    }
+    const ts = timeOf(rec, now);
+    const active = s.state === 'working' || s.state === 'waiting';
+    if (rec.$patch && typeof rec.$patch === 'object') {
+      // 도구 결과가 붙으면 승인 대기가 풀리고 다음 단계로 넘어간 것이다
+      const calls = Array.isArray(rec.$patch.toolCalls) ? rec.$patch.toolCalls : [];
+      const finished = calls.some((c) => c && (c.result != null || GEMINI_DONE_STATUS.has(String(c.status || ''))));
+      if (finished && active && !this._isStale(s, ts)) this._resume(s, now, L('session.thinking'));
+      return;
+    }
+    switch (rec.type) {
+      case 'user': {
+        const text = geminiText(rec.displayContent || rec.content).trim();
+        if (!text) return;
+        if (!s.lastPrompt) s.lastPrompt = clip(text, 40);
+        this._startTurn(s, ts);
+        return;
+      }
+      case 'gemini': {
+        if (!active || this._isStale(s, ts)) return;
+        const calls = Array.isArray(rec.toolCalls) ? rec.toolCalls : [];
+        if (calls.length) {
+          const last = calls[calls.length - 1] || {};
+          this._resume(s, ts, describeGeminiTool(last.name, last.args));
+          return;
+        }
+        const hasText = geminiText(rec.content).trim().length > 0;
+        this._resume(s, ts, hasText ? L('session.answering') : L('session.thinking'));
+        // 도구 호출 없는 답이 마지막이면 턴이 끝난 것이다 (훅이 없을 때를 위해 잠시 기다렸다 완료로 본다)
+        if (hasText && s.state === 'working') { s.pendingEndAt = ts; s.pendingEndReplay = replay; }
+        return;
+      }
+      case 'error':
+        if (!active || this._isStale(s, ts)) return;
+        this._finish(s, 'failed', ts, clip(geminiText(rec.content), 60) || L('session.apiError'), now, replay);
+        return;
+      default:
+        return;
+    }
+  }
+
+  // 세션 제목을 정한다 (코덱스 세션 제목 파일에서 읽은 이름). 세션이 없으면 false
+  setTitle(id, name) {
+    const s = this.sessions.get(id);
+    if (!s || typeof name !== 'string' || !name.trim()) return false;
+    s.customTitle = clip(name, 40);
+    return true;
   }
 
   // 시간 경과에 따른 상태 정리를 한다
@@ -487,6 +710,7 @@ class SessionTracker {
       }
       views.push({
         id: s.id,
+        source: s.source,
         state,
         title: this._title(s),
         detail,
@@ -506,7 +730,7 @@ class SessionTracker {
   }
 }
 
-// 알림 영역 아이콘에 마우스를 올렸을 때 보여 줄 한 줄을 만든다 (예: "클로드 펫 · 작업 중: 주간 리뷰 외 1개")
+// 알림 영역 아이콘에 마우스를 올렸을 때 보여 줄 한 줄을 만든다 (예: "AI 펫 · 작업 중: 주간 리뷰 외 1개")
 function summaryLine(summary, labels, appName) {
   const text = (value) => (typeof value === 'string' ? value.trim() : '');
   const label = (state) => text(labels && labels[state]) || state;
@@ -524,4 +748,4 @@ function summaryLine(summary, labels, appName) {
   return full.length > TOOLTIP_MAX_CHARS ? `${full.slice(0, TOOLTIP_MAX_CHARS - 1)}…` : full;
 }
 
-module.exports = { SessionTracker, describeTool, summaryLine, setLanguage, clip, baseName, PRIORITY, WAIT_TOOLS, DEFAULTS };
+module.exports = { SessionTracker, describeTool, describeCodexTool, describeGeminiTool, summaryLine, setLanguage, clip, baseName, PRIORITY, WAIT_TOOLS, DEFAULTS };

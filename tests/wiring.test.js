@@ -78,7 +78,27 @@ test('연결: 화면은 보안 정책을 두고, 바깥 스크립트는 i18n.js�
   }
 });
 
-test('보안: 프로그램은 인터넷에 연결하지 않는다 (외부 주소, 네트워크 모듈, fetch가 없다)', () => {
+test('보안: 인터넷 연결은 updater.js만 하고, https로 GitHub의 정해 둔 곳에만 간다', () => {
+  const text = read('updater.js');
+  const modules = Array.from(text.matchAll(/require\(['"]([^'"]+)['"]\)/g), (m) => m[1]).sort();
+  assert.deepEqual(modules, ['./zip.js', 'crypto', 'fs', 'https', 'path'], 'updater.js가 불러오는 모듈이 다름');
+  assert.ok(!/\bfetch\(|XMLHttpRequest|WebSocket|http\.(get|request)|require\(['"]http['"]\)/.test(text), 'https 말고 다른 연결 방법이 있음');
+  assert.ok(!/http:\/\//.test(text), '암호화하지 않은 주소가 있음');
+  // 코드에 적힌 주소의 호스트가 모두 허용 목록에 있다
+  const hosts = new Set(Array.from(text.matchAll(/https:\/\/([a-z0-9.-]+)/gi), (m) => m[1]));
+  const apiHost = /const API_HOST = '([^']+)'/.exec(text);
+  assert.ok(apiHost, 'API_HOST를 찾지 못함');
+  hosts.add(apiHost[1]);
+  for (const host of hosts) assert.ok(config.UPDATE_ALLOWED_HOSTS.includes(host), `허용 목록에 없는 호스트: ${host}`);
+  for (const host of config.UPDATE_ALLOWED_HOSTS) assert.match(host, /(^|\.)github(usercontent)?\.com$/, `GitHub가 아닌 호스트: ${host}`);
+  // 요청마다 주소 검사를 거친다
+  assert.match(text, /u = checkUrl\(url, o\.allowedHosts/);
+  // 본체는 업데이트를 updater.js로만 하고, 직접 연결하지 않는다
+  const main = read('main.js');
+  assert.match(main, /require\('\.\/updater\.js'\)/);
+});
+
+test('보안: 업데이트 말고는 인터넷에 연결하지 않는다 (외부 주소, 네트워크 모듈, fetch가 없다)', () => {
   const files = ['main.js', 'preload.js', 'config.js', 'pets.js', 'pet3d.js', 'sessions.js', 'watcher.js', 'claude-app.js', 'autostart.js',
     'hook-event.js', 'install-hooks.js', 'i18n.js', 'zip.js', 'pet-import.js'].concat(SCREENS);
   for (const name of files) {

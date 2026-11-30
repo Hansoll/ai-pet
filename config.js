@@ -1,4 +1,4 @@
-// 클로드 펫 설정 상수 모음. 모든 모듈이 이 파일만 보고 경로와 주기를 정한다.
+// AI 펫 설정 상수 모음. 모든 모듈이 이 파일만 보고 경로와 주기를 정한다.
 'use strict';
 
 const os = require('os');
@@ -7,16 +7,19 @@ const path = require('path');
 const HOME = os.homedir();
 const APP_DIR = __dirname;
 // PC마다 따로 두는 데이터 폴더 (OneDrive로 동기화하지 않는다)
-const DATA_DIR = path.join(HOME, '.claude-pet');
+const DATA_DIR = path.join(HOME, '.claude-pet');   // 옛 이름(클로드 펫) 그대로 둔다. 등록된 훅 경로, 설정, 코덱스 훅 승인이 이 폴더를 가리킨다
 // Claude Code 설정 폴더 (환경변수로 옮긴 경우를 따른다)
 const CLAUDE_DIR = process.env.CLAUDE_CONFIG_DIR || path.join(HOME, '.claude');
+// Gemini CLI 설정 폴더. GEMINI_CLI_HOME은 홈 폴더를 바꾸는 값이고 그 아래에 .gemini가 붙는다
+// (gemini-cli의 packages/core/src/utils/paths.ts의 homedir(). CODEX_HOME처럼 .gemini 자체를 가리키지 않는다)
+const GEMINI_HOME = path.join(process.env.GEMINI_CLI_HOME || HOME, '.gemini');
 // 코덱스 설정 폴더 (환경변수로 옮긴 경우를 따른다)
 const CODEX_HOME = process.env.CODEX_HOME || path.join(HOME, '.codex');
 
 module.exports = {
   // ── 기본 정보 ─────────────────────────────────────────────
   // 화면에 보이는 이름과 문구는 i18n.js에 있다 (한국어·영어)
-  APP_ID: 'claude-pet',                // 파일과 배포 묶음 이름에 쓰는 이름
+  APP_ID: 'ai-pet',                   // 파일과 배포 묶음 이름에 쓰는 이름
   LANGUAGES: ['ko', 'en'],             // 고를 수 있는 화면 언어 (첫 번째가 문구가 빠졌을 때 쓰는 언어)
   ELECTRON_VERSION: '45.5.0',
   MIN_NODE_MAJOR: 18,
@@ -38,6 +41,15 @@ module.exports = {
   PROJECT_PETS_DIR: path.join(APP_DIR, 'pets'),
   PETS_USER_DIR: path.join(DATA_DIR, 'pets'),   // 압축 파일로 가져온 펫 (PC마다)
   CODEX_PETS_DIR: path.join(CODEX_HOME, 'pets'),
+  CODEX_HOME,
+  CODEX_SESSIONS_DIR: path.join(CODEX_HOME, 'sessions'),        // 코덱스 세션 기록: sessions/연/월/일/rollout-<시각>-<세션 ID>.jsonl
+  CODEX_INDEX_FILE: path.join(CODEX_HOME, 'session_index.jsonl'),  // 코덱스 세션 제목 (id, thread_name, updated_at)
+  CODEX_HOOKS_FILE: path.join(CODEX_HOME, 'hooks.json'),        // 코덱스 사용자 훅 설정. 펫은 여기에 PermissionRequest 훅 하나만 넣는다
+  GEMINI_HOME,
+  GEMINI_TMP_DIR: path.join(GEMINI_HOME, 'tmp'),               // Gemini CLI 세션 기록: tmp/<프로젝트>/chats/session-<시각>-<짧은 ID>.jsonl
+  GEMINI_SETTINGS_FILE: path.join(GEMINI_HOME, 'settings.json'),  // Gemini CLI 사용자 설정. 펫은 여기의 hooks에 훅 세 개를 넣는다
+  GEMINI_HOOK_LAUNCHER: path.join(DATA_DIR, process.platform === 'win32' ? 'gemini-hook.cmd' : 'gemini-hook.sh'),   // Gemini CLI 훅이 부르는 실행 파일
+  CODEX_HOOK_LAUNCHER: path.join(DATA_DIR, process.platform === 'win32' ? 'codex-hook.cmd' : 'codex-hook.sh'),   // 코덱스 훅이 부르는 실행 파일 (경로가 바뀌지 않아야 코덱스의 훅 승인이 유지된다)
   DEFAULT_PET_ID: 'orange-pickle-3d',  // 처음 실행할 때와 저장된 펫을 못 찾을 때 쓰는 펫 (모찌 3D)
   FALLBACK_PET_ID: 'orange-pickle',    // 3D를 못 그릴 때 대신 뜨는 펫 (모찌 이미지판, 목록에는 숨김)
   INCLUDE_CODEX_PETS: false,           // true면 코덱스 펫 폴더(CODEX_PETS_DIR)의 펫도 목록에 넣는다 (2026-11-26 사용자 요청으로 끔)
@@ -50,8 +62,12 @@ module.exports = {
 
   // ── 처음 실행과 훅 ───────────────────────────────────────
   HOOK_ARG: '--claude-pet-hook',       // 훅이 실행 파일을 부를 때 붙이는 인자 (Node.js가 없는 PC용). 우리 훅을 알아보는 표식도 된다
+  CODEX_HOOK_ARG: '--codex',           // 코덱스 훅이 부를 때 함께 붙이는 인자 (이벤트에 출처를 적는다)
+  CODEX_SESSION_PREFIX: 'codex:',      // 코덱스 세션을 Claude 세션과 구분하는 앞 글자
+  GEMINI_HOOK_ARG: '--gemini',         // Gemini CLI 훅이 부를 때 함께 붙이는 인자
+  GEMINI_SESSION_PREFIX: 'gemini:',    // Gemini CLI 세션을 구분하는 앞 글자
   WELCOME_WINDOW_WIDTH: 460,
-  WELCOME_WINDOW_HEIGHT: 470,
+  WELCOME_WINDOW_HEIGHT: 660,
 
   // ── 감시 주기와 한도 ─────────────────────────────────────
   POLL_MS: 1000,                       // 추적 중인 기록 파일을 확인하는 주기
@@ -71,6 +87,22 @@ module.exports = {
   SLOW_TOOL_MS: 30 * 1000,             // 도구 결과가 이보다 늦으면 "오래 걸리는 중" 표시
   SESSION_FORGET_MS: 6 * 60 * 60 * 1000, // 대기 상태로 이 시간이 지난 세션은 목록에서 지움
   LIST_MAX: 6,                         // 세션 목록에 보여 줄 최대 개수
+  WATCH_CODEX: true,                   // 코덱스 세션도 읽어 목록에 함께 보여 준다
+  WATCH_GEMINI: true,                  // Gemini CLI 세션도 읽어 목록에 함께 보여 준다
+  CODEX_RECENT_DAYS: 3,                // 코덱스 기록 폴더 중 자주(FULL_SCAN_MS마다) 훑는 최근 날짜 수
+  CODEX_DEEP_SCAN_MS: 60 * 1000,       // 오래된 날짜 폴더까지 훑는 주기 (예전 대화를 다시 이어 쓰는 경우)
+  CODEX_INDEX_TAIL_BYTES: 256 * 1024,  // 시작할 때 읽는 코덱스 세션 제목 파일의 끝부분 크기
+
+  // ── 업데이트 (프로그램에서 유일하게 인터넷에 연결하는 기능. updater.js) ─────
+  UPDATE_REPO: 'Hansoll/ai-pet',       // 새 버전을 확인하는 GitHub 저장소 (Releases의 최신판)
+  UPDATE_FIRST_CHECK_MS: 60 * 1000,    // 시작한 뒤 처음 확인하기까지 기다리는 시간
+  UPDATE_CHECK_MS: 24 * 60 * 60 * 1000,  // 그 뒤 확인하는 주기
+  UPDATE_TIMEOUT_MS: 15 * 1000,        // 확인 요청 한 번의 시간 한도
+  UPDATE_DOWNLOAD_TIMEOUT_MS: 5 * 60 * 1000,  // 받기 한 번의 시간 한도
+  UPDATE_MAX_ZIP_BYTES: 30 * 1024 * 1024,     // 받는 프로그램 묶음(app.zip)의 크기 한도
+  UPDATE_MAX_ENTRIES: 300,             // 그 안의 항목 수 한도
+  UPDATE_ALLOWED_HOSTS: ['api.github.com', 'github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com'],   // 연결해도 되는 곳 (받기는 github.com에서 이 두 곳으로 넘어간다)
+  RELEASE_INFO_FILE: 'release.json',   // 배포판의 프로그램 폴더에만 있는 파일. 없으면 개발용 실행으로 보고 스스로 바꾸지 않는다
 
   // ── 화면 ─────────────────────────────────────────────────
   SCALE_MIN: 0.25,                     // 펫 크기 배율 범위 (1.0 = 한 칸 192x208 그대로)

@@ -19,7 +19,7 @@ const ARGS = process.argv.slice(2);
 const DEFAULT_OUT = path.join(os.homedir(), 'claude-pet-github');
 const FILES = [                                  // 그대로 복사하는 파일
   'main.js', 'preload.js', 'config.js', 'pets.js', 'pet3d.js', 'sessions.js', 'watcher.js', 'claude-app.js',
-  'autostart.js', 'hook-event.js', 'install-hooks.js', 'i18n.js', 'zip.js', 'pet-import.js', 'launch.js',
+  'autostart.js', 'hook-event.js', 'install-hooks.js', 'i18n.js', 'zip.js', 'pet-import.js', 'updater.js', 'launch.js',
   'pet.html', 'settings.html', 'welcome.html', 'package.json', 'LICENSE', '펫 실행.bat', '펫 실행.command',
   'assets/tray.png', 'tools/package.js', 'tools/export-github.js',
 ];
@@ -66,7 +66,17 @@ function copyFile(fromRel, toRel, outDir) {
 function copyFolder(fromRel, toRel, outDir) {
   const from = path.join(ROOT, fromRel);
   if (!fs.existsSync(from)) fail(`복사할 폴더가 없음: ${fromRel}`);
-  fs.cpSync(from, path.join(outDir, toRel), { recursive: true });
+  // fs.cpSync는 쓰지 않는다: 윈도우의 Node 22.18에서 한글이 든 경로를 통째로 복사하다 프로그램이 죽었다(2026-11-30)
+  const walk = (src, dst) => {
+    fs.mkdirSync(dst, { recursive: true });
+    for (const e of fs.readdirSync(src, { withFileTypes: true })) {
+      const s = path.join(src, e.name);
+      const d = path.join(dst, e.name);
+      if (e.isDirectory()) walk(s, d);
+      else fs.copyFileSync(s, d);
+    }
+  };
+  walk(from, path.join(outDir, toRel));
 }
 
 // 언어별 설명 파일을 찾는다: [{ lang, from, to }] (첫 페이지 언어가 맨 앞)

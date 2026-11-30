@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src file: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline' file:">
-<title>Claude Pet</title>
+<title>AI Pet</title>
 <style>
   :root {
     --bg: #f6f5f2; --panel: #ffffff; --ink: #2b2622; --sub: #6f6862; --line: rgba(0, 0, 0, 0.12);
@@ -20,15 +20,26 @@
   body { font-family: "Segoe UI", "Malgun Gothic", -apple-system, "Apple SD Gothic Neo", sans-serif; font-size: 13.5px; line-height: 1.5; display: flex; flex-direction: column; padding: 20px 22px 18px; gap: 12px; }
   h1 { margin: 0; font-size: 18px; }
   .lead { margin: 0; color: var(--sub); }
-  .rows { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
-  .row { display: grid; grid-template-columns: 22px 1fr; gap: 2px 8px; padding: 10px 12px; }
-  .row + .row { border-top: 1px solid var(--line); }
-  .mark { grid-row: span 2; font-weight: 800; font-size: 15px; text-align: center; }
+  .groups { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow-y: auto; }
+  .group { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 9px 12px 10px; }
+  .group > header { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+  .group > header b { font-size: 14.5px; font-weight: 700; }
+  .badge { margin-left: auto; font-size: 11.5px; font-weight: 650; padding: 1px 9px; border-radius: 999px; border: 1px solid currentColor; }
+  .badge[data-kind="ok"] { color: var(--ok); }
+  .badge[data-kind="warn"] { color: var(--warn); }
+  .badge[data-kind="bad"] { color: var(--bad); }
+  .badge[data-kind="none"] { color: var(--sub); }
+  .group[data-kind="none"] > header b { color: var(--sub); }
+  .item { display: grid; grid-template-columns: 16px 62px 1fr; gap: 0 6px; padding: 3px 0; align-items: baseline; }
+  .item[hidden] { display: none; }
+  .item + .item { border-top: 1px dashed var(--line); }
+  .mark { font-weight: 800; font-size: 13px; text-align: center; }
   .mark[data-kind="ok"] { color: var(--ok); }
   .mark[data-kind="warn"] { color: var(--warn); }
   .mark[data-kind="bad"] { color: var(--bad); }
-  .row b { font-weight: 650; }
-  .row small { color: var(--sub); font-size: 12px; }
+  .mark[data-kind="info"], .mark[data-kind="none"] { color: var(--sub); }
+  .label { font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+  .item small { color: var(--sub); font-size: 12px; }
   .reads { margin: 0; font-size: 12px; color: var(--sub); }
   .foot { display: flex; align-items: center; gap: 8px; margin-top: auto; }
   .lang { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--sub); margin-right: auto; }
@@ -42,10 +53,25 @@
 <body>
   <h1 data-i18n="welcome.title"></h1>
   <p class="lead" data-i18n="welcome.lead"></p>
-  <div class="rows">
-    <div class="row"><span class="mark" id="codeMark"></span><b data-i18n="welcome.code"></b><small id="codeText"></small></div>
-    <div class="row"><span class="mark" id="appMark"></span><b data-i18n="welcome.app"></b><small id="appText"></small></div>
-    <div class="row"><span class="mark" id="hookMark"></span><b data-i18n="welcome.hooks"></b><small id="hookText"></small></div>
+  <div class="groups">
+  <section class="group" id="claude">
+    <header><b data-i18n="welcome.groupClaude"></b><span class="badge"></span></header>
+    <div class="item" id="claudeHistory"><span class="mark"></span><span class="label" data-i18n="welcome.itemHistory"></span><small></small></div>
+    <div class="item" id="claudeOpen"><span class="mark"></span><span class="label" data-i18n="welcome.itemOpen"></span><small></small></div>
+    <div class="item" id="claudeHooks"><span class="mark"></span><span class="label" data-i18n="welcome.itemHooks"></span><small></small></div>
+  </section>
+  <section class="group" id="codex">
+    <header><b data-i18n="welcome.groupCodex"></b><span class="badge"></span></header>
+    <div class="item" id="codexHistory"><span class="mark"></span><span class="label" data-i18n="welcome.itemHistory"></span><small></small></div>
+    <div class="item" id="codexOpen"><span class="mark"></span><span class="label" data-i18n="welcome.itemOpen"></span><small></small></div>
+    <div class="item" id="codexHooks"><span class="mark"></span><span class="label" data-i18n="welcome.itemHooks"></span><small></small></div>
+  </section>
+  <section class="group" id="gemini">
+    <header><b data-i18n="welcome.groupGemini"></b><span class="badge"></span></header>
+    <div class="item" id="geminiHistory"><span class="mark"></span><span class="label" data-i18n="welcome.itemHistory"></span><small></small></div>
+    <div class="item" id="geminiOpen"><span class="mark"></span><span class="label" data-i18n="welcome.itemOpen"></span><small></small></div>
+    <div class="item" id="geminiHooks"><span class="mark"></span><span class="label" data-i18n="welcome.itemHooks"></span><small></small></div>
+  </section>
   </div>
   <p class="reads" data-i18n="welcome.reads"></p>
   <div class="foot">
@@ -58,32 +84,50 @@
 'use strict';
 (function () {
   // ── 설정 상수 ─────────────────────────────────────────────
-  const MARKS = { ok: '✓', warn: '!', bad: '✗' };
+  const MARKS = { ok: '✓', warn: '!', bad: '✗', info: '·', none: '–' };
+  // 묶음 표시: 보이는 줄 중 가장 나쁜 것을 따른다
+  const BADGES = { ok: 'welcome.badgeOk', warn: 'welcome.badgeWarn', bad: 'welcome.badgeBad', none: 'welcome.badgeNone' };
+  const RANK = { info: 0, ok: 0, warn: 1, bad: 2 };
 
   const el = {
-    codeMark: document.getElementById('codeMark'),
-    codeText: document.getElementById('codeText'),
-    appMark: document.getElementById('appMark'),
-    appText: document.getElementById('appText'),
-    hookMark: document.getElementById('hookMark'),
-    hookText: document.getElementById('hookText'),
     langSelect: document.getElementById('langSelect'),
     recheck: document.getElementById('recheck'),
     start: document.getElementById('start'),
   };
   const api = window.petApi;
-  let data = { lang: 'ko', languages: [], found: { transcripts: false, sessionFiles: 0, app: false, accounts: 0 }, hooks: { status: 'off', error: '' } };
+  let data = { lang: 'ko', languages: [], found: { transcripts: false, sessionFiles: 0, app: false, accounts: 0 }, hooks: { status: 'off', error: '' }, codex: { installed: false, hooks: 'off', error: '' }, gemini: { installed: false, hooks: 'off', error: '' } };
 
   // 지금 언어의 문구를 꺼낸다
   function T(key, ...args) {
     return window.I18N ? window.I18N.t(data.lang, key, ...args) : key;
   }
 
-  // 한 줄의 표시(✓ ! ✗)와 설명을 채운다
-  function setRow(mark, textNode, kind, text) {
-    mark.dataset.kind = kind;
-    mark.textContent = MARKS[kind];
-    textNode.textContent = text;
+  // 묶음 하나를 채운다. rows: [[줄 id, 종류, 설명] …]. 설치 안 됨이면 첫 줄만 보여 준다
+  function setGroup(id, installed, rows) {
+    const group = document.getElementById(id);
+    let worst = 'ok';
+    rows.forEach(([rowId, kind, text], i) => {
+      const row = document.getElementById(rowId);
+      row.hidden = !installed && i > 0;
+      if (row.hidden) return;
+      const mark = row.querySelector('.mark');
+      mark.dataset.kind = kind;
+      mark.textContent = MARKS[kind];
+      row.querySelector('small').textContent = text;
+      if (RANK[kind] > RANK[worst]) worst = kind;
+    });
+    const kind = installed ? worst : 'none';
+    group.dataset.kind = kind;
+    const badge = group.querySelector('.badge');
+    badge.dataset.kind = kind;
+    badge.textContent = T(BADGES[kind]);
+  }
+
+  // 훅 상태 한 줄: [종류, 설명]
+  function hookRow(status, error, onText) {
+    if (status === 'on') return ['ok', onText];
+    if (status === 'failed') return ['warn', T('welcome.hooksFailed', error)];
+    return ['warn', T('welcome.hooksOff')];
   }
 
   // 본체가 보낸 값을 믿기 전에 모양을 확인한다
@@ -101,6 +145,10 @@
     };
     const h = next.hooks || {};
     out.hooks = { status: ['on', 'off', 'failed'].includes(h.status) ? h.status : 'off', error: typeof h.error === 'string' ? h.error : '' };
+    const c = next.codex || {};
+    out.codex = { installed: c.installed === true, hooks: ['on', 'off', 'failed'].includes(c.hooks) ? c.hooks : 'off', error: typeof c.error === 'string' ? c.error : '' };
+    const g = next.gemini || {};
+    out.gemini = { installed: g.installed === true, hooks: ['on', 'off', 'failed'].includes(g.hooks) ? g.hooks : 'off', error: typeof g.error === 'string' ? g.error : '' };
     return out;
   }
 
@@ -110,14 +158,28 @@
     document.title = T('welcome.title');
     for (const node of document.querySelectorAll('[data-i18n]')) node.textContent = T(node.dataset.i18n);
     const f = data.found;
-    // 기록도 앱도 못 찾았으면 '찾았습니다' 대신 안내를 보여 준다
-    document.querySelector('.lead').textContent = (f.transcripts || f.app) ? T('welcome.lead') : T('welcome.leadMissing');
-    setRow(el.codeMark, el.codeText, f.transcripts ? 'ok' : 'bad', f.transcripts ? T('welcome.codeFound', f.sessionFiles) : T('welcome.codeMissing'));
-    setRow(el.appMark, el.appText, f.app ? 'ok' : 'warn', f.app ? T('welcome.appFound', f.accounts) : T('welcome.appMissing'));
+    // 어느 도구도 찾지 못했으면 설치 안내를 보여 준다
+    const anyFound = f.transcripts || f.app || data.codex.installed || data.gemini.installed;
+    document.querySelector('.lead').textContent = anyFound ? T('welcome.lead') : T('welcome.leadMissing');
     const h = data.hooks;
-    if (h.status === 'on') setRow(el.hookMark, el.hookText, 'ok', T('welcome.hooksOn'));
-    else if (h.status === 'failed') setRow(el.hookMark, el.hookText, 'bad', T('welcome.hooksFailed', h.error));
-    else setRow(el.hookMark, el.hookText, 'warn', T('welcome.hooksOff'));
+    const claudeHook = h.status === 'failed' ? ['bad', T('welcome.hooksFailed', h.error)] : hookRow(h.status, h.error, T('welcome.hooksOn'));
+    setGroup('claude', true, [
+      ['claudeHistory', f.transcripts ? 'ok' : 'bad', f.transcripts ? T('welcome.codeFound', f.sessionFiles) : T('welcome.codeMissing')],
+      ['claudeOpen', f.app ? 'ok' : 'warn', f.app ? T('welcome.appFound', f.accounts) : T('welcome.appMissing')],
+      ['claudeHooks', ...claudeHook],
+    ]);
+    const c = data.codex;
+    setGroup('codex', c.installed, [
+      ['codexHistory', c.installed ? 'ok' : 'none', c.installed ? T('welcome.codexFound') : T('welcome.codexMissing')],
+      ['codexOpen', 'info', T('welcome.codexOpen')],
+      ['codexHooks', ...hookRow(c.hooks, c.error, T('welcome.codexHooks'))],
+    ]);
+    const g = data.gemini;
+    setGroup('gemini', g.installed, [
+      ['geminiHistory', g.installed ? 'ok' : 'none', g.installed ? T('welcome.geminiFound') : T('welcome.geminiMissing')],
+      ['geminiOpen', 'info', T('welcome.geminiOpen')],
+      ['geminiHooks', ...hookRow(g.hooks, g.error, T('welcome.geminiHooks'))],
+    ]);
     el.langSelect.textContent = '';
     for (const item of data.languages) {
       const option = document.createElement('option');
@@ -129,10 +191,14 @@
   }
 
   // 점검용: 지금 보여 주는 값
-  window.welcomeDebug = () => ({
-    lang: data.lang, code: el.codeMark.textContent + ' ' + el.codeText.textContent,
-    app: el.appMark.textContent + ' ' + el.appText.textContent, hooks: el.hookMark.textContent + ' ' + el.hookText.textContent,
-  });
+  window.welcomeDebug = () => {
+    const out = { lang: data.lang };
+    for (const g of document.querySelectorAll('.group')) {
+      out[g.id] = g.querySelector('.badge').textContent + ' | ' + [...g.querySelectorAll('.item')].filter((r) => !r.hidden)
+        .map((r) => r.querySelector('.mark').textContent + ' ' + r.querySelector('small').textContent).join(' | ');
+    }
+    return out;
+  };
 
   // ── 진입점 ────────────────────────────────────────────────
   render();

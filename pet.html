@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src file: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline' file:">
-<title>Claude Pet</title>
+<title>AI Pet</title>
 <style>
   /* 상태별 색 */
   :root {
@@ -84,6 +84,27 @@
   .r-title { font-size: 12.5px; font-weight: 600; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .r-detail { font-size: 11.5px; line-height: 1.35; color: var(--bubble-sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .r-time { flex: none; font-size: 11px; line-height: 1.6; color: var(--bubble-sub); }
+  /* 세션 출처 표시 (Claude / Codex). 두 쪽 세션이 함께 있을 때만 붙인다 */
+  .r-src { display: inline-block; margin-right: 5px; padding: 0 4px; border-radius: 4px; font-size: 10px; font-weight: 700; line-height: 15px; vertical-align: 1px; background: var(--bubble-line); color: var(--bubble-sub); }
+  .r-src.codex, .r-src.gemini { color: var(--bubble-text); }
+  /* 업데이트 말풍선 (말풍선과 목록 위에 따로 뜬다) */
+  #update {
+    box-sizing: border-box; width: 264px; padding: 8px 12px 9px;
+    background: var(--bubble-bg); color: var(--bubble-text); border: 1px solid var(--bubble-line);
+    border-radius: 14px; box-shadow: 0 3px 12px rgba(0, 0, 0, 0.20);
+  }
+  .u-title { font-size: 13px; font-weight: 600; line-height: 1.35; }
+  .u-sub { margin-top: 2px; font-size: 11.5px; line-height: 1.35; color: var(--bubble-sub); }
+  .u-bar { height: 5px; margin-top: 6px; border-radius: 3px; background: var(--bubble-line); overflow: hidden; }
+  .u-bar i { display: block; height: 100%; width: 0; background: var(--c-working); transition: width 0.25s ease; }
+  .u-acts { display: flex; gap: 6px; margin-top: 7px; }
+  .u-acts:empty { display: none; }
+  .u-acts button {
+    font: inherit; font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 7px; cursor: pointer;
+    border: 1px solid var(--bubble-line); background: transparent; color: var(--bubble-text);
+  }
+  .u-acts button:hover { background: var(--bubble-line); }
+  .u-acts button.primary { background: var(--c-working); border-color: var(--c-working); color: #fff; }
   /* 펫 */
   #pet { position: relative; transform-origin: 50% 100%; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.28)); cursor: pointer; }
   #pet.dragging { cursor: grabbing; }
@@ -118,6 +139,7 @@
 <body>
 <div id="stage">
   <div id="panel">
+    <div id="update" class="hit" hidden><div class="u-title" id="updateTitle"></div><div class="u-sub" id="updateSub"></div><div class="u-bar" id="updateBar" hidden><i id="updateFill"></i></div><div class="u-acts" id="updateActs"></div></div>
     <div id="list" class="hit" hidden></div>
     <div id="bubble" class="hit" title="클릭하면 이 세션을 Claude에서 엽니다" hidden>
       <div class="b-main"><span class="b-dot"></span><span class="b-text" id="bubbleText"></span><span class="b-more" id="bubbleMore" title="세션 목록 보기" hidden></span></div>
@@ -224,6 +246,12 @@
     bubbleMore: document.getElementById('bubbleMore'),
     list: document.getElementById('list'),
     canvas: document.getElementById('pet3d'),
+    update: document.getElementById('update'),
+    updateTitle: document.getElementById('updateTitle'),
+    updateSub: document.getElementById('updateSub'),
+    updateBar: document.getElementById('updateBar'),
+    updateFill: document.getElementById('updateFill'),
+    updateActs: document.getElementById('updateActs'),
   };
   const rootStyle = document.documentElement.style;
   const api = window.petApi;
@@ -231,6 +259,7 @@
 
   // ── 실행 중 상태 ──────────────────────────────────────────
   let settings = { sound: true, bubble: true, smooth: true, lang: 'ko' };
+  let updateView = { phase: 'idle' };   // 업데이트 말풍선 상태 (본체가 pet:update로 보낸다)
   let activeLayer = 0;           // 지금 그림을 보여 주는 겹의 번호
   let fadeAnimations = [];       // 진행 중인 겹침 애니메이션
   let currentCell = '';          // 지금 보여 주는 칸의 위치 문자열
@@ -799,6 +828,12 @@
     return '';
   }
 
+  // 세션 출처와 그 표시 문구의 열쇠
+  const SOURCE_LABELS = { claude: 'pet.sourceClaude', codex: 'pet.sourceCodex', gemini: 'pet.sourceGemini' };
+  function sourceOf(view) {
+    return view && Object.prototype.hasOwnProperty.call(SOURCE_LABELS, view.source) ? view.source : 'claude';
+  }
+
   // 글 조각들을 가운뎃점으로 잇는다
   function joinParts(parts) {
     return parts.filter((p) => typeof p === 'string' && p).join(' · ');
@@ -825,6 +860,9 @@
       el.bubbleText.textContent = labels.failed;
       el.bubbleSub.textContent = joinParts([p.detail, p.title]);
     }
+    // Claude가 아닌 도구(코덱스, Gemini CLI)의 세션이면 어느 쪽인지 앞에 적는다
+    const source = sourceOf(p);
+    if (source !== 'claude') el.bubbleSub.textContent = joinParts([T(SOURCE_LABELS[source]), el.bubbleSub.textContent]);
     const others = (summary.total || 0) - 1;
     el.bubbleMore.hidden = others <= 0;
     el.bubbleMore.textContent = others > 0 ? `+${others}` : '';
@@ -858,6 +896,8 @@
     title.textContent = sessions.length ? T('pet.listTitle', summary.total || sessions.length) : T('pet.listEmpty');
     el.list.appendChild(title);
     const room = Math.max(1, Math.floor(((layout.panelMaxHeight || 300) - LIST_CHROME_HEIGHT) / LIST_ROW_HEIGHT));
+    // 여러 도구(Claude, 코덱스, Gemini CLI)의 세션이 함께 있을 때만 줄마다 출처를 붙인다
+    const mixed = new Set(sessions.map((v) => sourceOf(v))).size > 1;
     for (const view of sessions.slice(0, room)) {
       const row = document.createElement('div');
       row.className = 'row';
@@ -874,6 +914,13 @@
       const name = document.createElement('div');
       name.className = 'r-title';
       name.textContent = view.title || T('session.untitled');
+      if (mixed) {
+        const src = document.createElement('span');
+        const source = sourceOf(view);
+        src.className = `r-src ${source}`;
+        src.textContent = T(SOURCE_LABELS[source]);
+        name.prepend(src);
+      }
       const detail = document.createElement('div');
       detail.className = 'r-detail';
       detail.textContent = view.state === 'working' ? (view.detail || labels.working)
@@ -892,11 +939,88 @@
     }
   }
 
+  // 바이트 수를 "1.2MB"로 바꾼다
+  function megabytes(bytes) {
+    return `${(Math.max(0, Number(bytes) || 0) / 1048576).toFixed(1)}MB`;
+  }
+
+  // 업데이트 말풍선을 그린다. 단추는 [동작, 문구, 주 단추인지]
+  function renderUpdate() {
+    const u = updateView;
+    const v = typeof u.version === 'string' ? u.version : '';
+    let title = '';
+    let sub = '';
+    let actions = [];
+    let ratio = null;
+    switch (u.phase) {
+      case 'available':
+        title = T('update.available', v);
+        sub = u.canInstall ? T('update.current', u.current || '') : T('update.devSub');
+        actions = [u.canInstall ? ['install', T('update.install'), true] : ['open-page', T('update.openPage'), true], ['later', T('update.later')]];
+        break;
+      case 'downloading':
+        title = T('update.downloading', v);
+        if (u.total > 0) { ratio = Math.min(1, u.received / u.total); sub = `${megabytes(u.received)} / ${megabytes(u.total)}`; }
+        else sub = megabytes(u.received);
+        break;
+      case 'ready':
+        title = T('update.ready');
+        sub = T('update.readySub', v);
+        actions = [['restart', T('update.restart'), true], ['close', T('update.later')]];
+        break;
+      case 'full':
+        title = T('update.full', v);
+        sub = T('update.fullSub');
+        actions = [['open-page', T('update.openPage'), true], ['close', T('update.close')]];
+        break;
+      case 'failed':
+        title = T('update.failed');
+        sub = T(`update.error.${u.reason || 'other'}`);
+        actions = [['retry', T('update.retry'), true], ['close', T('update.close')]];
+        break;
+      case 'restarted':
+        title = T('update.restarted', v);
+        actions = [['close', T('update.close')]];
+        break;
+      case 'latest':
+        title = T('update.latest', v);
+        break;
+      case 'checkFailed':
+        title = T('update.checkFailed');
+        sub = T(`update.error.${u.reason || 'other'}`);
+        break;
+      default:
+        el.update.hidden = true;
+        return;
+    }
+    el.update.hidden = listOpen;     // 세션 목록을 펼친 동안에는 숨긴다
+    el.update.dataset.phase = u.phase;
+    el.updateTitle.textContent = title;
+    el.updateSub.textContent = sub;
+    el.updateSub.hidden = !sub;
+    el.updateBar.hidden = ratio == null;
+    if (ratio != null) el.updateFill.style.width = `${Math.round(ratio * 100)}%`;
+    el.updateActs.textContent = '';
+    for (const [action, label, primary] of actions) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = label;
+      if (primary) button.className = 'primary';
+      button.dataset.action = action;
+      button.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (api) api.updateAction(action);
+      });
+      el.updateActs.appendChild(button);
+    }
+  }
+
   // 화면 전체를 다시 그린다
   function renderAll() {
     renderBubble();
     renderBadge();
     renderList();
+    renderUpdate();
     positionPanel();
   }
 
@@ -1061,6 +1185,21 @@
   });
   api.onColor(onColor);
   api.onToggleList(toggleList);
+  api.onUpdate((next) => {
+    const phases = ['idle', 'available', 'downloading', 'ready', 'full', 'failed', 'restarted', 'latest', 'checkFailed'];
+    updateView = next && typeof next === 'object' && phases.includes(next.phase)
+      ? {
+        phase: next.phase,
+        version: typeof next.version === 'string' ? next.version.slice(0, 20) : '',
+        current: typeof next.current === 'string' ? next.current.slice(0, 20) : '',
+        canInstall: next.canInstall === true,
+        received: Number(next.received) || 0,
+        total: Number(next.total) || 0,
+        reason: typeof next.reason === 'string' && /^[a-z]+$/.test(next.reason) ? next.reason : '',
+      }
+      : { phase: 'idle' };
+    renderAll();
+  });
   setInterval(() => { if (summary.primary) { renderBubble(); if (listOpen) renderList(); positionPanel(); } }, CLOCK_MS);
   stopFade();                    // 처음에는 첫 번째 겹만 보이게 한다
   applyLayout(true);

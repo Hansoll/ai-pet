@@ -1,7 +1,10 @@
 // 배포 묶음(zip)을 만든다. 받는 사람은 Node.js 없이 압축을 풀고 실행하면 된다.
 // 실행: node tools/package.js [--platform=win,mac] [--out=폴더]
-//   윈도우: ClaudePet-<버전>-win-x64.zip  (ClaudePet.exe = 이름만 바꾼 Electron, 프로그램은 resources/app)
-//   맥:     ClaudePet-<버전>-mac-<arm64|x64>.zip  (Electron.app은 손대지 않고 그대로, 프로그램은 app 폴더, "Claude Pet.command"로 실행)
+//   윈도우: AIPet-<버전>-win-x64.zip  (AIPet.exe = 이름만 바꾼 Electron, 프로그램은 resources/app)
+//   맥:     AIPet-<버전>-mac-<arm64|x64>.zip  (Electron.app은 손대지 않고 그대로, 프로그램은 app 폴더, "AI Pet.command"로 실행)
+//   업데이트: AIPet-<버전>-app.zip  (프로그램 파일만. 펫이 스스로 업데이트할 때 받는다. 윈도우·맥 공용)
+//   SHA256SUMS.txt  (위 zip들의 SHA-256. 펫은 업데이트 전에 이 값과 맞춰 본다)
+// Release에는 세 종류를 모두 올린다. app.zip이나 SHA256SUMS.txt가 없으면 펫은 받기 페이지만 연다.
 // 보안: 넣는 파일은 아래 APP_FILES 목록에 있는 것만 넣는다 (개인 설정, 로그, 시안, 시험 파일이 들어가지 않는다).
 // 맥용 Electron은 공식 배포처(GitHub electron/electron 릴리스)에서 한 번 받아 두고, 같은 곳의 SHA256 목록과 맞는지 확인한다.
 'use strict';
@@ -18,18 +21,18 @@ const ROOT = path.join(__dirname, '..');
 const ARGS = process.argv.slice(2);
 const APP_FILES = [                              // 배포판에 넣는 프로그램 파일 (이것 말고는 넣지 않는다)
   'main.js', 'preload.js', 'config.js', 'pets.js', 'pet3d.js', 'sessions.js', 'watcher.js', 'claude-app.js',
-  'autostart.js', 'hook-event.js', 'install-hooks.js', 'i18n.js', 'zip.js', 'pet-import.js',
+  'autostart.js', 'hook-event.js', 'install-hooks.js', 'i18n.js', 'zip.js', 'pet-import.js', 'updater.js',
   'pet.html', 'settings.html', 'welcome.html', 'assets/tray.png', 'LICENSE',
 ];
 const APP_PET_DIRS = ['orange-pickle', 'orange-pickle-3d'];   // 함께 넣는 펫
-const WIN_EXE = 'ClaudePet.exe';
+const WIN_EXE = 'AIPet.exe';
 const WIN_SKIP = new Set(['resources/default_app.asar']);     // Electron 기본 화면 (배포판에는 필요 없다)
 // Chromium 화면 문구(locales/*.pak, 55개 49MB)는 펫이 지원하는 언어만 넣는다. 없는 언어는 Electron이 en-US로 대신한다.
 // 펫에 언어를 더하면(config.LANGUAGES) 여기서 맞는 파일 이름이 자동으로 들어간다. 이름이 다른 언어만 아래 표에 적는다
 const CHROMIUM_LOCALE_NAMES = { en: ['en-US'], zh: ['zh-CN', 'zh-TW'], pt: ['pt-BR', 'pt-PT'], es: ['es', 'es-419'] };
 const KEEP_LOCALES = new Set(['en-US'].concat(...config.LANGUAGES.map((code) => CHROMIUM_LOCALE_NAMES[code] || [code])));
 const MAC_ARCHS = ['arm64', 'x64'];
-const MAC_COMMAND = 'Claude Pet.command';
+const MAC_COMMAND = 'AI Pet.command';
 const RELEASE_BASE = `https://github.com/electron/electron/releases/download/v${config.ELECTRON_VERSION}`;
 const CACHE_DIR = path.join(config.DATA_DIR, 'build-cache');
 const DEFAULT_OUT = path.join(config.DATA_DIR, 'dist');
@@ -75,26 +78,38 @@ function appEntries() {
   }
   const own = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   // 배포판의 package.json: 이름과 시작 파일만 둔다 (개발용 스크립트는 넣지 않는다)
-  entries.push({ rel: 'package.json', data: Buffer.from(JSON.stringify({ name: config.APP_ID, productName: 'Claude Pet', version: own.version, main: 'main.js', private: true }, null, 2) + '\n') });
+  entries.push({ rel: 'package.json', data: Buffer.from(JSON.stringify({ name: config.APP_ID, productName: 'AI Pet', version: own.version, main: 'main.js', private: true }, null, 2) + '\n') });
+  // 배포판 표시: 이 파일이 있어야 펫이 스스로 업데이트한다 (개발용 폴더에는 없다). electron은 이 판이 요구하는 Electron 버전
+  const release = { channel: 'zip', version: own.version, electron: config.ELECTRON_VERSION };
+  entries.push({ rel: config.RELEASE_INFO_FILE, data: Buffer.from(JSON.stringify(release, null, 2) + '\n') });
   return { entries, version: own.version };
+}
+
+// 업데이트 묶음: 프로그램 파일만 맨 위에 둔다 (펫이 받아 resources/app 또는 app 폴더와 바꾼다)
+function buildAppZip(app, outDir) {
+  const writer = zip.createWriter();
+  for (const entry of app.entries) writer.addFile(entry.rel, entry.data);
+  const out = path.join(outDir, `AIPet-${app.version}-app.zip`);
+  fs.writeFileSync(out, writer.toBuffer());
+  return out;
 }
 
 // 받는 사람용 안내문 (한국어·영어)
 function readme(platform) {
   const run = platform === 'win'
-    ? ['1. 압축을 푼 폴더에서 ClaudePet.exe를 실행합니다.',
+    ? ['1. 압축을 푼 폴더에서 AIPet.exe를 실행합니다.',
       '   처음 한 번 "Windows의 PC 보호" 창이 뜨면 "추가 정보" → "실행"을 누릅니다 (서명하지 않은 프로그램이라서 뜹니다).',
       '   압축을 풀기 전에 zip을 우클릭 → 속성 → "차단 해제"를 체크하면 이 창이 뜨지 않습니다.']
     : [`1. 압축을 푼 폴더에서 "${MAC_COMMAND}"를 우클릭 → 열기 → 열기를 누릅니다 (처음 한 번만).`,
       '   "확인되지 않은 개발자" 경고는 서명하지 않은 프로그램이라서 뜹니다. 다음부터는 두 번 눌러 실행하면 됩니다.'];
   const runEn = platform === 'win'
-    ? ['1. Run ClaudePet.exe in the extracted folder.',
+    ? ['1. Run AIPet.exe in the extracted folder.',
       '   If "Windows protected your PC" appears the first time, click "More info" -> "Run anyway" (the program is not code-signed).',
       '   To avoid it, right-click the zip before extracting -> Properties -> check "Unblock".']
     : [`1. Right-click "${MAC_COMMAND}" in the extracted folder -> Open -> Open (first time only).`,
       '   The "unidentified developer" warning appears because the program is not code-signed. After that, just double-click it.'];
   return [
-    '클로드 펫 (Claude Pet)',
+    'AI 펫 (AI Pet)',
     '======================',
     '',
     'Claude Code 세션의 진행 상황을 화면 위의 펫으로 보여 줍니다.',
@@ -116,7 +131,7 @@ function readme(platform) {
     '3. 이 폴더와 사용자 폴더의 .claude-pet 폴더를 지웁니다.',
     '',
     '',
-    'Claude Pet',
+    'AI Pet',
     '==========',
     '',
     'Shows the progress of your Claude Code sessions as a pet on your screen.',
@@ -144,7 +159,7 @@ function readme(platform) {
 function macCommand() {
   return [
     '#!/bin/bash',
-    '# Claude Pet launcher. Removes the download quarantine flag from this folder, then starts the pet.',
+    '# AI Pet launcher. Removes the download quarantine flag from this folder, then starts the pet.',
     'DIR="$(cd "$(dirname "$0")" && pwd)"',
     'xattr -dr com.apple.quarantine "$DIR" 2>/dev/null',
     'nohup "$DIR/Electron.app/Contents/MacOS/Electron" "$DIR/app" >/dev/null 2>&1 &',
@@ -162,7 +177,7 @@ function sha256(buffer) {
 // 주소에서 받아 Buffer로 돌려준다 (넘겨주기 따라감, 시간 한도)
 function download(url, redirects) {
   return new Promise((resolve, reject) => {
-    const request = https.get(url, { headers: { 'User-Agent': 'claude-pet-packager' } }, (res) => {
+    const request = https.get(url, { headers: { 'User-Agent': 'ai-pet-packager' } }, (res) => {
       if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
         res.resume();
         if ((redirects || 0) >= MAX_REDIRECTS) { reject(new Error(`넘겨주기가 너무 많음: ${url}`)); return; }
@@ -219,7 +234,7 @@ function buildWindows(app, outDir) {
   if (!fs.existsSync(path.join(electronDir, 'electron.exe'))) fail(`윈도우용 Electron이 없음 (${electronDir}). 먼저 "node launch.js"로 한 번 실행해 설치하세요.`);
   const version = fs.existsSync(versionFile) ? fs.readFileSync(versionFile, 'utf8').trim() : '';
   if (version && version !== config.ELECTRON_VERSION) fail(`런타임 Electron 버전(${version})이 설정(${config.ELECTRON_VERSION})과 다름`);
-  const top = 'ClaudePet';
+  const top = 'AIPet';
   const writer = zip.createWriter();
   for (const file of walk(electronDir, electronDir)) {
     if (WIN_SKIP.has(file.rel)) continue;
@@ -230,7 +245,7 @@ function buildWindows(app, outDir) {
   }
   for (const entry of app.entries) writer.addFile(`${top}/resources/app/${entry.rel}`, entry.data);
   writer.addFile(`${top}/README.txt`, readme('win'));
-  const out = path.join(outDir, `ClaudePet-${app.version}-win-x64.zip`);
+  const out = path.join(outDir, `AIPet-${app.version}-win-x64.zip`);
   fs.writeFileSync(out, writer.toBuffer());
   return out;
 }
@@ -238,7 +253,7 @@ function buildWindows(app, outDir) {
 // 맥 묶음: 받은 Electron.app은 풀지 않고 그대로 옮긴다 (서명과 바로 가기가 깨지지 않게)
 async function buildMac(app, outDir, arch) {
   const source = await macElectron(arch);
-  const top = 'Claude Pet';
+  const top = 'AI Pet';
   const writer = zip.createWriter();
   for (const entry of zip.listEntries(source)) {
     if (!entry.name.startsWith('Electron.app/')) continue;          // LICENSE 같은 바깥 파일은 넣지 않는다
@@ -247,7 +262,7 @@ async function buildMac(app, outDir, arch) {
   for (const entry of app.entries) writer.addFile(`${top}/app/${entry.rel}`, entry.data);
   writer.addFile(`${top}/${MAC_COMMAND}`, macCommand(), 0o755);
   writer.addFile(`${top}/README.txt`, readme('mac'));
-  const out = path.join(outDir, `ClaudePet-${app.version}-mac-${arch}.zip`);
+  const out = path.join(outDir, `AIPet-${app.version}-mac-${arch}.zip`);
   fs.writeFileSync(out, writer.toBuffer());
   return out;
 }
@@ -259,7 +274,8 @@ async function main() {
   fs.mkdirSync(outDir, { recursive: true });
   const app = appEntries();
   console.log(`프로그램 파일 ${app.entries.length}개 (버전 ${app.version})`);
-  const built = [];
+  const built = [buildAppZip(app, outDir)];
+  console.log(`만듦: ${built[0]}`);
   if (platforms.includes('win')) { built.push(buildWindows(app, outDir)); console.log(`만듦: ${built[built.length - 1]}`); }
   if (platforms.includes('mac')) {
     for (const arch of MAC_ARCHS) { built.push(await buildMac(app, outDir, arch)); console.log(`만듦: ${built[built.length - 1]}`); }

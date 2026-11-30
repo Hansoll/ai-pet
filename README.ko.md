@@ -3,16 +3,18 @@
   <a href="README.ko.md"><img alt="한국어" src="https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-e06a40?style=for-the-badge"></a>
 </p>
 
-# 클로드 펫
+# AI 펫
 
-> **비공식 프로그램입니다.** 개인 프로젝트이며 Anthropic이 만들거나 관여하거나 보증한 것이 아닙니다. "Claude"는 Anthropic의 상표입니다.
+> **비공식 프로그램입니다.** 개인 프로젝트이며 Anthropic, OpenAI, Google이 만들거나 관여하거나 보증한 것이 아닙니다. "Claude"는 Anthropic, "Codex"는 OpenAI, "Gemini"는 Google의 상표입니다.
 
-Claude Code 세션의 진행 상황을 화면 위 펫으로 보여 주는 데스크톱 프로그램입니다.
-작업 중인 내용을 말풍선으로 보여 주고, 끝나거나 승인이 필요하면 움직임과 소리로 알려 줍니다.
+Claude Code, 코덱스(Codex), Gemini CLI 세션의 진행 상황을 화면 위 펫 하나로 함께 보여 주는 데스크톱 프로그램입니다.
+작업 중인 내용을 말풍선으로 보여 주고, 끝나거나 승인이 필요하면 움직임과 소리로 알려 줍니다. 새 버전이 나오면 프로그램 안에서 바로 업데이트할 수 있습니다.
 
 ![상태별 모습](docs/images/ko/states.png)
 
 <sub>왼쪽부터 작업 중 · 확인 필요 · 완료 · 오류</sub>
+
+> 예전 이름은 **클로드 펫**(`claude-pet`)입니다. 옛 저장소 주소로 들어와도 이 페이지로 넘어옵니다.
 
 ---
 
@@ -20,52 +22,65 @@ Claude Code 세션의 진행 상황을 화면 위 펫으로 보여 주는 데스
 
 | 운영체제 | 파일 | 상태 |
 |---|---|---|
-| 윈도우 10 / 11 (x64) | `ClaudePet-<버전>-win-x64.zip` | ✅ [Releases에서 받기](../../releases/latest) |
-| macOS (Apple 칩) | `ClaudePet-<버전>-mac-arm64.zip` | 🕓 준비 중 |
-| macOS (Intel) | `ClaudePet-<버전>-mac-x64.zip` | 🕓 준비 중 |
+| 윈도우 10 / 11 (x64) | `AIPet-<버전>-win-x64.zip` | ✅ [Releases에서 받기](../../releases/latest) |
+| macOS (Apple 칩) | `AIPet-<버전>-mac-arm64.zip` | 🕓 준비 중 |
+| macOS (Intel) | `AIPet-<버전>-mac-x64.zip` | 🕓 준비 중 |
 
 Node.js 같은 다른 프로그램은 필요 없습니다. Release마다 파일별 SHA-256 값을 적어 두어, 받은 파일이 맞는지 확인할 수 있습니다.
 
 ### 윈도우
 
-1. zip을 풀고 `ClaudePet.exe`를 실행합니다.
+1. zip을 풀고 `AIPet.exe`를 실행합니다.
 2. 코드 서명이 없는 프로그램이라 처음 한 번 **"Windows의 PC 보호"** 창이 뜰 수 있습니다. **추가 정보 → 실행**을 누릅니다.
    압축을 풀기 **전에** zip을 우클릭 → 속성 → **차단 해제**를 체크하면 이 창이 뜨지 않습니다.
 3. 받은 파일을 확인하려면 Release에 적힌 값과 비교합니다.
 
    ```powershell
-   Get-FileHash .\ClaudePet-<버전>-win-x64.zip
+   Get-FileHash .\AIPet-<버전>-win-x64.zip
    ```
 
 | 압축을 푼 폴더 | 프로그램 파일 (`resources\app`) |
 |---|---|
 | ![압축을 푼 폴더](docs/images/common/files-windows.png) | ![프로그램 파일](docs/images/common/files-app.png) |
 
-`ClaudePet.exe`는 [Electron](https://www.electronjs.org/) 실행 파일의 이름만 바꾼 것이고, 프로그램 본체는 `resources\app` 폴더의 파일들입니다. 이 저장소의 소스와 같습니다.
+`AIPet.exe`는 [Electron](https://www.electronjs.org/) 실행 파일의 이름만 바꾼 것이고, 프로그램 본체는 `resources\app` 폴더의 파일들입니다. 이 저장소의 소스와 같습니다. (위 그림은 이름을 바꾸기 전 판이라 파일 이름이 `ClaudePet`으로 보입니다.)
 
 ### macOS (준비 중)
 
 맥판은 만들어 두었지만 아직 맥에서 확인하지 않았습니다. 배포되면 이렇게 씁니다.
 
-1. zip을 풀고 **`Claude Pet.command`**를 우클릭 → **열기** → **열기**를 누릅니다 (서명이 없어서 처음 한 번만).
+1. zip을 풀고 **`AI Pet.command`**를 우클릭 → **열기** → **열기**를 누릅니다 (서명이 없어서 처음 한 번만).
 2. 그 뒤에는 두 번 눌러 실행하면 됩니다.
 
 ## 처음 실행하면
 
 ![처음 실행 창](docs/images/ko/welcome.png)
 
-- **Claude 자동 연결**: 이 PC에 있는 Claude Code 기록(`~/.claude/projects`)과 Claude 데스크톱 앱을 찾습니다. 로그인이나 비밀번호 입력은 없고, 비밀번호와 토큰은 읽지 않습니다.
-- **승인 대기 알림(훅)**: Claude가 승인을 기다리는 순간을 알 수 있게 `~/.claude/settings.json`에 훅을 자동으로 등록합니다. 다른 도구가 등록한 훅은 그대로 두고, 바꾸기 전 설정을 백업합니다. 메뉴에서 끄면 펫이 넣은 훅만 지웁니다.
+처음 실행 창은 도구별로 **세션 기록**, **세션 열기**, **알림 훅** 상태를 보여 줍니다. 설치되지 않은 도구는 "설치 안 됨"으로 접어 두고, 나중에 설치하면 자동으로 함께 보여 줍니다. 메뉴의 **연결 상태 보기…**로 언제든 다시 열 수 있습니다. 로그인이나 비밀번호 입력은 없고, 비밀번호와 토큰은 읽지 않습니다.
+
+| 도구 | 세션 기록 | 세션 열기 | 알림 훅 |
+|---|---|---|---|
+| **Claude** | `~/.claude/projects` | Claude 데스크톱 앱에서 그 세션을 엽니다 | `~/.claude/settings.json` (승인 대기·완료) |
+| **Codex** | `~/.codex/sessions` | 코덱스 앱에서 그 대화를 엽니다 | `~/.codex/hooks.json` (승인 요청 하나) |
+| **Gemini CLI** | `~/.gemini/tmp/*/chats` | 여는 링크가 없어 완료 표시만 지웁니다 | `~/.gemini/settings.json` (턴 끝·승인 알림) |
+
+- **훅**: 승인이 필요한 순간과 턴이 끝난 순간을 바로 알기 위해 등록합니다. 다른 도구가 등록한 훅은 그대로 두고, 바꾸기 전 설정을 백업합니다. 메뉴의 **승인 대기 알림 (훅)**을 끄면 펫이 넣은 훅만 지웁니다.
+- **코덱스 훅 승인**: 코덱스는 새 훅을 코덱스 화면의 훅 검토에서 승인해야 실행합니다. 승인하기 전에도 세션 기록으로 작업 중·완료·질문 대기는 보입니다.
+- **Gemini CLI 폴더**: `GEMINI_CLI_HOME` 환경 변수를 쓰면 그 아래의 `.gemini` 폴더를 읽습니다.
+- **업데이트**: 하루 한 번 GitHub Releases를 확인합니다. 새 버전이 나오면 말풍선의 **업데이트**를 눌러 받고, SHA-256을 맞춰 본 뒤 **지금 다시 시작**으로 바꿉니다. 메뉴의 **새 버전 알림**으로 끌 수 있습니다.
 - **화면 언어**: 컴퓨터 언어를 따릅니다(한국어 PC는 한국어, 그 밖은 영어). 메뉴나 펫 꾸미기 창에서 바꿀 수 있습니다.
 
 ## 쓰는 법
 
 | 동작 | 하는 일 |
 |---|---|
-| 펫 클릭 | 진행 중인 세션을 Claude 앱에서 엽니다 |
+| 펫 클릭 | 지금 대표로 보이는 세션을 엽니다 (Claude는 Claude 앱, 코덱스는 코덱스 앱) |
 | 말풍선 클릭 | 말풍선에 나온 세션을 엽니다. `+N`을 누르면 세션 목록이 나옵니다 |
+| 세션 목록 | Claude, 코덱스, Gemini CLI 세션이 섞여 있으면 줄마다 도구 이름 표시가 붙습니다 |
 | 펫 끌기 | 위치를 옮깁니다 (기억됨) |
-| 우클릭 / 알림 영역 아이콘 | 메뉴: 펫 꾸미기, 세션 목록, 말풍선·알림음, 자동 실행, 승인 대기 알림, 언어, 연결 상태 보기, 종료 |
+| 우클릭 / 알림 영역 아이콘 | 메뉴: 펫 꾸미기, 세션 목록, 말풍선·알림음, 자동 실행, 승인 대기 알림, 언어, 새 버전 알림, 지금 업데이트 확인, 연결 상태 보기, 종료 |
+
+여러 세션이 동시에 돌면 확인 필요 → 오류 → 완료 → 작업 중 순서로 가장 급한 세션을 펫과 말풍선에 보여 줍니다.
 
 ### 펫 꾸미기
 
@@ -83,17 +98,22 @@ Node.js 같은 다른 프로그램은 필요 없습니다. Release마다 파일�
 |---|---|---|
 | 읽기 | `~/.claude/projects` | Claude Code 세션 기록 (진행 상태 판단용) |
 | 읽기 | Claude 앱 데이터의 세션 목록 | 세션 열기용. 비밀번호·토큰은 읽지 않음 |
+| 읽기 | `~/.codex/sessions`, `~/.codex/session_index.jsonl` | 코덱스 세션 기록과 제목 (코덱스가 있을 때만) |
+| 읽기 | `~/.gemini/tmp/*/chats` | Gemini CLI 세션 기록 (Gemini CLI를 쓸 때만) |
 | 쓰기 | `~/.claude/settings.json` | 승인 대기 알림 훅 (백업 후, 다른 도구 훅 유지) |
-| 쓰기 | `~/.claude-pet` | 설정, 로그, 가져온 펫 |
+| 쓰기 | `~/.codex/hooks.json` | 코덱스 승인 요청 훅 하나 (백업 후, 다른 훅 유지) |
+| 쓰기 | `~/.gemini/settings.json` | `hooks`에 Gemini CLI 훅 세 개 (백업 후, 다른 설정과 훅 유지) |
+| 연결 | `api.github.com`, `github.com`, GitHub 내려받기 서버 | 새 버전 확인과 업데이트 받기만 |
+| 쓰기 | `~/.claude-pet` | 설정, 로그, 가져온 펫, 훅 실행 파일 (예전 이름 그대로 씁니다) |
 | 쓰기 | 윈도우: 레지스트리 `Run` 값 · macOS: `~/Library/LaunchAgents` | **컴퓨터 켤 때 자동 실행**을 켰을 때만 |
 
-- **인터넷에 연결하지 않습니다.** 시험(`tests/wiring.test.js`)이 프로그램 코드에 네트워크 코드와 외부 주소가 없는지 확인합니다.
+- **인터넷은 업데이트 확인에만 씁니다.** `updater.js`가 https로 GitHub에만 연결하고, 요청 주소와 버전 말고는 보내지 않습니다. 시험(`tests/wiring.test.js`)이 다른 파일에 네트워크 코드와 외부 주소가 없는지 확인합니다. 받은 파일은 Release의 `SHA256SUMS.txt`와 맞춰 본 뒤에만 씁니다.
 - **가져오는 펫 압축 파일**은 검사합니다. `pet.json`과 시트 그림 두 파일만 꺼내고, 실행 파일, 펫 폴더 밖을 가리키는 경로, 너무 큰 파일, 압축 폭탄은 받지 않습니다.
 - **보안 문제를 찾았다면** 공개 이슈가 아니라 [SECURITY.md](SECURITY.md)에 적힌 방법으로 비공개로 알려 주세요.
 
 ## 지우기
 
-1. 펫 메뉴에서 **승인 대기 알림 (훅)**과 **컴퓨터 켤 때 자동 실행**을 끕니다.
+1. 펫 메뉴에서 **승인 대기 알림 (훅)**과 **컴퓨터 켤 때 자동 실행**을 끕니다. Claude, 코덱스, Gemini CLI에 넣은 훅이 함께 지워집니다.
 2. 메뉴에서 **종료**를 누릅니다.
 3. 프로그램 폴더와 사용자 폴더의 `.claude-pet` 폴더를 지웁니다.
 
@@ -105,16 +125,19 @@ Node.js 같은 다른 프로그램은 필요 없습니다. Release마다 파일�
 node launch.js            # 실행 (맥에서는 "펫 실행.command"를 두 번 눌러도 됨)
 node launch.js --demo     # 가짜 세션으로 미리보기
 node --test               # 시험
-node tools/package.js --platform=win      # 윈도우 zip 만들기 (~/.claude-pet/dist)
+node tools/package.js --platform=win      # 윈도우 zip과 업데이트용 zip 만들기 (~/.claude-pet/dist)
 node tools/package.js --platform=mac      # 맥 zip 만들기 (맥용 Electron 공식 파일을 한 번 받음)
 ```
+
+새 버전을 낼 때는 `package.json`의 버전을 올리고 zip을 만든 뒤, Release에 `AIPet-<버전>-win-x64.zip`, `AIPet-<버전>-app.zip`, `SHA256SUMS.txt`를 함께 올립니다. `app.zip`과 `SHA256SUMS.txt`가 있어야 설치된 펫이 스스로 업데이트합니다.
 
 자세한 구조와 동작은 [docs/DEVELOPMENT.ko.md](docs/DEVELOPMENT.ko.md)에 있습니다.
 
 ## 알아 둘 점
 
-- Claude Code 세션(데스크톱 앱 Code 탭, CLI, IDE 확장)만 보여 줍니다. 일반 채팅은 볼 수 없습니다.
-- 세션 열기는 Claude 데스크톱 앱에서 만든 세션에만 정확히 동작합니다.
+- **Claude**: Claude Code 세션(데스크톱 앱 Code 탭, CLI, IDE 확장)만 보여 줍니다. 일반 채팅은 볼 수 없습니다. 세션 열기는 Claude 데스크톱 앱에서 만든 세션에만 정확히 동작합니다.
+- **Codex**: 코덱스 앱과 CLI의 세션 기록을 읽습니다. 며칠 지난 대화를 다시 이어 쓰면 펫이 찾기까지 1분쯤 걸릴 수 있습니다.
+- **Gemini CLI**: Gemini CLI만 지원합니다. Antigravity 앱은 기록 형식이 달라 보여 주지 않습니다.
 - 펫 화면은 한국어와 영어를 지원합니다. 세션 제목처럼 사용자가 쓴 글은 그대로 보입니다.
 - 개인 프로젝트라 이슈 답변이 늦을 수 있습니다. 로그(`~/.claude-pet`)를 붙일 때는 세션 제목을 지워 주세요.
 
