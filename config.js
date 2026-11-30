@@ -117,6 +117,9 @@ module.exports = {
   LOOK_ACTIVE_MS: 3000,                // 커서가 멈춘 뒤 바라보기를 유지하는 시간
   DRAG_POLL_MS: 16,                    // 드래그 중 창 이동 주기
   DISABLE_GPU: false,                  // true면 GPU 가속을 끈다. 3D 펫은 목록에서 빠지고 이미지 펫만 쓴다 (투명 창이 이상하게 보이는 PC용)
+  // 맥은 이미지 펫을 써도 GPU 가속을 켠다. 맥의 Electron은 GPU를 끄면 WebGL을 만들지 못해 펫 꾸미기 창의 3D 미리보기가 안 그려지고,
+  // 켜도 CPU가 늘지 않는다 (2026-11-30 M4 실측: 이미지 펫 대기 30초 평균, 끔 19.6% → 켬 15.6%)
+  GPU_ALWAYS_ON: process.platform === 'darwin',
   TRAY_ICON_SIZES: [16, 32],           // 알림 영역 아이콘 크기 (화면 배율 100%용, 200%용)
   TRAY_ICON_MAX_BYTES: 256 * 1024,     // 화면이 보내는 아이콘 그림의 최대 크기
   SEEN_IN_APP: true,                   // Claude 앱에서 세션을 직접 열어 보면 펫의 완료·오류 표시도 확인한 것으로 처리한다

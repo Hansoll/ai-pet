@@ -100,19 +100,25 @@ function readme(platform) {
     ? ['1. 압축을 푼 폴더에서 AIPet.exe를 실행합니다.',
       '   처음 한 번 "Windows의 PC 보호" 창이 뜨면 "추가 정보" → "실행"을 누릅니다 (서명하지 않은 프로그램이라서 뜹니다).',
       '   압축을 풀기 전에 zip을 우클릭 → 속성 → "차단 해제"를 체크하면 이 창이 뜨지 않습니다.']
-    : [`1. 압축을 푼 폴더에서 "${MAC_COMMAND}"를 우클릭 → 열기 → 열기를 누릅니다 (처음 한 번만).`,
-      '   "확인되지 않은 개발자" 경고는 서명하지 않은 프로그램이라서 뜹니다. 다음부터는 두 번 눌러 실행하면 됩니다.'];
+    : [`1. 압축을 푼 폴더에서 "${MAC_COMMAND}"를 두 번 눌러 실행합니다.`,
+      '   서명하지 않은 프로그램이라 처음 한 번은 열 수 없다는 경고가 뜹니다. 경고를 닫고 이렇게 엽니다.',
+      '   - macOS 15 이상: 시스템 설정 → 개인정보 보호 및 보안 → 아래쪽의 "그래도 열기"',
+      `   - macOS 14 이하: "${MAC_COMMAND}"를 우클릭 → 열기 → 열기`,
+      '   다음부터는 두 번 눌러 실행하면 됩니다. 터미널 창이 하나 뜨는데 닫아도 됩니다.'];
   const runEn = platform === 'win'
     ? ['1. Run AIPet.exe in the extracted folder.',
       '   If "Windows protected your PC" appears the first time, click "More info" -> "Run anyway" (the program is not code-signed).',
       '   To avoid it, right-click the zip before extracting -> Properties -> check "Unblock".']
-    : [`1. Right-click "${MAC_COMMAND}" in the extracted folder -> Open -> Open (first time only).`,
-      '   The "unidentified developer" warning appears because the program is not code-signed. After that, just double-click it.'];
+    : [`1. Double-click "${MAC_COMMAND}" in the extracted folder.`,
+      '   The program is not code-signed, so the first time macOS says it cannot be opened. Close the warning, then:',
+      '   - macOS 15 or later: System Settings -> Privacy & Security -> "Open Anyway" near the bottom',
+      `   - macOS 14 or earlier: right-click "${MAC_COMMAND}" -> Open -> Open`,
+      '   After that, just double-click it. A Terminal window appears; you can close it.'];
   return [
     'AI 펫 (AI Pet)',
     '======================',
     '',
-    'Claude Code 세션의 진행 상황을 화면 위의 펫으로 보여 줍니다.',
+    'Claude Code, Codex, Gemini CLI 세션의 진행 상황을 화면 위의 펫으로 보여 줍니다.',
     '',
     '[실행]',
     ...run,
@@ -123,7 +129,7 @@ function readme(platform) {
     '- 읽기: ~/.claude/projects (Claude Code 세션 기록), Claude 앱의 세션 목록. 비밀번호와 토큰은 읽지 않습니다.',
     '- 쓰기: ~/.claude/settings.json 에 승인 대기 알림용 훅 추가 (원래 설정은 백업, 다른 도구의 훅은 그대로)',
     '        ~/.claude-pet (설정, 로그, 가져온 펫), 메뉴에서 켰을 때만 로그인 시 자동 실행 등록',
-    '- 인터넷에 연결하지 않습니다.',
+    '- 인터넷 연결은 새 버전 확인과 업데이트 받기뿐입니다 (GitHub에만 연결). 메뉴에서 끌 수 있습니다.',
     '',
     '[지우기]',
     '1. 펫 메뉴에서 "승인 대기 알림 (훅)"과 "컴퓨터 켤 때 자동 실행"을 끕니다.',
@@ -134,7 +140,7 @@ function readme(platform) {
     'AI Pet',
     '==========',
     '',
-    'Shows the progress of your Claude Code sessions as a pet on your screen.',
+    'Shows the progress of your Claude Code, Codex, and Gemini CLI sessions as a pet on your screen.',
     '',
     '[Run]',
     ...runEn,
@@ -145,7 +151,7 @@ function readme(platform) {
     '- Reads: ~/.claude/projects (Claude Code session history) and the Claude app\'s session list. Never reads passwords or tokens.',
     '- Writes: approval-alert hooks into ~/.claude/settings.json (the original is backed up; other tools\' hooks are kept),',
     '          ~/.claude-pet (settings, log, imported pets), and a start-at-login entry only if you turn it on.',
-    '- Never connects to the internet.',
+    '- Connects to the internet only to check for and download updates (GitHub only). You can turn this off in the menu.',
     '',
     '[Uninstall]',
     '1. In the pet menu, turn off "Approval alerts (hooks)" and "Start at login".',

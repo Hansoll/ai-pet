@@ -175,6 +175,16 @@ test('설정: 코덱스 펫 폴더는 꺼 두면 펫을 찾는 곳에서 빠진�
   assert.match(main, /if \(config\.INCLUDE_CODEX_PETS\) sources\.push/);
 });
 
+test('설정: 맥은 GPU 가속을 항상 켜고, 켤지 말지는 wantsGpu 한 곳에서 정한다', () => {
+  // 맥의 Electron은 GPU를 끄면 WebGL을 만들지 못해 펫 꾸미기 창의 3D 미리보기가 안 그려진다
+  assert.equal(config.GPU_ALWAYS_ON, process.platform === 'darwin');
+  const main = read('main.js');
+  assert.match(main, /function wantsGpu\(pet\) \{\s+if \(config\.DISABLE_GPU\) return false;\s+return config\.GPU_ALWAYS_ON \|\|/);
+  assert.match(main, /if \(config\.GPU_ALWAYS_ON\) return true;/, '시작할 때 GPU 결정이 맥을 따로 다루지 않음');
+  assert.match(main, /wantsGpu\(pet\) !== gpuEnabled/, '펫을 바꿀 때 다시 띄울지를 wantsGpu로 정하지 않음');
+  assert.ok(!/\(pet\.type === '3d'\) !== gpuEnabled/.test(main), '펫 종류만으로 다시 띄우는 옛 조건이 남아 있음');
+});
+
 test('설정: 펫 꾸미기 창의 크기와 준비된 색이 올바르다', () => {
   for (const key of ['SETTINGS_WINDOW_WIDTH', 'SETTINGS_WINDOW_HEIGHT', 'WELCOME_WINDOW_WIDTH', 'WELCOME_WINDOW_HEIGHT']) {
     assert.ok(Number.isInteger(config[key]) && config[key] >= 400 && config[key] <= 1200, `${key} 값이 이상함: ${config[key]}`);

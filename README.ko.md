@@ -23,8 +23,8 @@ Claude Code, 코덱스(Codex), Gemini CLI 세션의 진행 상황을 화면 위 
 | 운영체제 | 파일 | 상태 |
 |---|---|---|
 | 윈도우 10 / 11 (x64) | `AIPet-<버전>-win-x64.zip` | ✅ [Releases에서 받기](../../releases/latest) |
-| macOS (Apple 칩) | `AIPet-<버전>-mac-arm64.zip` | 🕓 준비 중 |
-| macOS (Intel) | `AIPet-<버전>-mac-x64.zip` | 🕓 준비 중 |
+| macOS (Apple 칩) | `AIPet-<버전>-mac-arm64.zip` | ✅ [Releases에서 받기](../../releases/latest) (1.1.1부터) |
+| macOS (Intel) | `AIPet-<버전>-mac-x64.zip` | ✅ [Releases에서 받기](../../releases/latest) (1.1.1부터) |
 
 Node.js 같은 다른 프로그램은 필요 없습니다. Release마다 파일별 SHA-256 값을 적어 두어, 받은 파일이 맞는지 확인할 수 있습니다.
 
@@ -45,12 +45,22 @@ Node.js 같은 다른 프로그램은 필요 없습니다. Release마다 파일�
 
 `AIPet.exe`는 [Electron](https://www.electronjs.org/) 실행 파일의 이름만 바꾼 것이고, 프로그램 본체는 `resources\app` 폴더의 파일들입니다. 이 저장소의 소스와 같습니다. (위 그림은 이름을 바꾸기 전 판이라 파일 이름이 `ClaudePet`으로 보입니다.)
 
-### macOS (준비 중)
+### macOS
 
-맥판은 만들어 두었지만 아직 맥에서 확인하지 않았습니다. 배포되면 이렇게 씁니다.
+Apple 칩 맥(macOS 26)에서 확인했습니다. Intel용은 Rosetta로 띄워 확인했습니다.
 
-1. zip을 풀고 **`AI Pet.command`**를 우클릭 → **열기** → **열기**를 누릅니다 (서명이 없어서 처음 한 번만).
-2. 그 뒤에는 두 번 눌러 실행하면 됩니다.
+1. zip을 풀고 **`AI Pet.command`**를 두 번 눌러 실행합니다.
+2. 코드 서명이 없는 프로그램이라 처음 한 번은 열 수 없다는 경고가 뜹니다. 경고를 닫고 이렇게 엽니다.
+   - macOS 15 이상: **시스템 설정 → 개인정보 보호 및 보안** 아래쪽의 **그래도 열기**
+   - macOS 14 이하: `AI Pet.command`를 우클릭 → **열기** → **열기**
+3. 그 뒤에는 두 번 눌러 실행하면 됩니다. 터미널 창이 하나 뜨는데 닫아도 됩니다.
+4. 받은 파일을 확인하려면 Release에 적힌 값과 비교합니다.
+
+   ```bash
+   shasum -a 256 AIPet-<버전>-mac-arm64.zip
+   ```
+
+`Electron.app`은 [Electron](https://www.electronjs.org/) 공식 배포 파일 그대로이고, 프로그램 본체는 옆의 `app` 폴더입니다. 폴더를 옮긴 뒤 다시 실행하면 알림 훅은 새 위치로 다시 등록됩니다. 자동 실행은 메뉴에서 껐다가 다시 켜야 합니다.
 
 ## 처음 실행하면
 

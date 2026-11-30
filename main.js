@@ -127,7 +127,7 @@ let lastLookJson = '';
 let lastLookTickAt = 0;
 let lastOpenAt = 0;
 const failed3d = new Set();                 // 이번 실행에서 그리기에 실패한 3D 펫 (다시 고르지 않는다)
-let gpuEnabled = false;                     // 이번 실행에서 GPU 가속을 켰는지 (시작할 때 고른 펫이 3D일 때만 켠다)
+let gpuEnabled = false;                     // 이번 실행에서 GPU 가속을 켰는지 (시작할 때 고른 펫이 3D일 때만 켠다. 맥은 항상 켠다)
 let autostartOn = false;                    // 자동 실행이 켜져 있는지 (시작한 뒤와 켜고 끌 때 확인해 둔 값)
 let tray = null;                            // 알림 영역 아이콘
 let trayTip = '';                           // 아이콘에 지금 걸려 있는 설명
@@ -441,13 +441,20 @@ function choosePet(visible, reserve, wanted) {
     || null;
 }
 
-// 시작할 때 GPU 가속을 켤지 정한다: 시작할 때 고를 펫이 3D일 때만 켠다
+// 이 펫을 쓸 때 GPU 가속을 켜야 하는지: 3D 펫이거나, 항상 켜는 OS(맥)일 때
+function wantsGpu(pet) {
+  if (config.DISABLE_GPU) return false;
+  return config.GPU_ALWAYS_ON || (!!pet && pet.type === '3d');
+}
+
+// 시작할 때 GPU 가속을 켤지 정한다: 시작할 때 고를 펫이 3D일 때만 켠다 (맥은 항상 켠다)
 function decideGpu() {
   if (config.DISABLE_GPU) return false;
+  if (config.GPU_ALWAYS_ON) return true;
   try {
     const found = petSpec.discoverPets(petSources());
     const pet = choosePet(found.pets.filter((p) => !p.hidden), found.pets.filter((p) => p.hidden), PET_OVERRIDE || loadState().petKey);
-    return !!pet && pet.type === '3d';
+    return wantsGpu(pet);
   } catch (e) {
     log(`GPU 사용 여부 판단 실패 (끄고 시작함): ${e.message}`);
     return false;
@@ -1036,9 +1043,9 @@ function selectPet(key) {
   if (!pet) { log(`선택한 펫을 찾을 수 없음 (${key})`); return 'missing'; }
   state.petKey = key;
   saveState();
-  // 3D 펫과 이미지 펫 사이를 오가면 GPU 가속을 켜거나 꺼야 하므로 다시 시작한다 (미리보기는 그대로 둔다)
-  if (!DEMO_MODE && !config.DISABLE_GPU && (pet.type === '3d') !== gpuEnabled) {
-    return relaunch(`펫 종류가 바뀜 (${key}, GPU ${pet.type === '3d' ? '켬' : '끔'})`, 'applied') ? 'relaunching' : 'relaunch-failed';
+  // 3D 펫과 이미지 펫 사이를 오가면 GPU 가속을 켜거나 꺼야 하므로 다시 시작한다 (미리보기는 그대로 둔다. 맥은 항상 켜 두므로 다시 뜨지 않는다)
+  if (!DEMO_MODE && !config.DISABLE_GPU && wantsGpu(pet) !== gpuEnabled) {
+    return relaunch(`펫 종류가 바뀜 (${key}, GPU ${wantsGpu(pet) ? '켬' : '끔'})`, 'applied') ? 'relaunching' : 'relaunch-failed';
   }
   currentPet = pet;
   lastLookJson = '';

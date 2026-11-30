@@ -23,8 +23,8 @@ It shows what each session is doing in a speech bubble, and tells you with motio
 | Platform | File | Status |
 |---|---|---|
 | Windows 10 / 11 (x64) | `AIPet-<version>-win-x64.zip` | ✅ [Download from Releases](../../releases/latest) |
-| macOS (Apple silicon) | `AIPet-<version>-mac-arm64.zip` | 🕓 Coming soon |
-| macOS (Intel) | `AIPet-<version>-mac-x64.zip` | 🕓 Coming soon |
+| macOS (Apple silicon) | `AIPet-<version>-mac-arm64.zip` | ✅ [Download from Releases](../../releases/latest) (1.1.1 and later) |
+| macOS (Intel) | `AIPet-<version>-mac-x64.zip` | ✅ [Download from Releases](../../releases/latest) (1.1.1 and later) |
 
 No Node.js or other software is needed. Each release lists the SHA-256 of every file so you can check your download.
 
@@ -45,12 +45,22 @@ No Node.js or other software is needed. Each release lists the SHA-256 of every 
 
 `AIPet.exe` is the [Electron](https://www.electronjs.org/) executable with a new name. The program itself is the files in `resources\app`, the same as the source in this repository. (The pictures show a build from before the rename, so the files are still called `ClaudePet`.)
 
-### macOS (coming soon)
+### macOS
 
-The macOS build exists but has not been tested on a Mac yet. Once it is released:
+Tested on an Apple silicon Mac (macOS 26). The Intel build was tested under Rosetta.
 
-1. Extract the zip, right-click **`AI Pet.command`** → **Open** → **Open** (only the first time, because it is not signed).
-2. After that, double-click it to start.
+1. Extract the zip and double-click **`AI Pet.command`**.
+2. The program is not code-signed, so the first time macOS says it cannot be opened. Close the warning, then:
+   - macOS 15 or later: **System Settings → Privacy & Security** → **Open Anyway** near the bottom
+   - macOS 14 or earlier: right-click `AI Pet.command` → **Open** → **Open**
+3. After that, double-click it to start. A Terminal window appears; you can close it.
+4. Optional: compare the hash with the release notes.
+
+   ```bash
+   shasum -a 256 AIPet-<version>-mac-arm64.zip
+   ```
+
+`Electron.app` is the official [Electron](https://www.electronjs.org/) build, untouched. The program itself is the `app` folder next to it. If you move the folder, start the pet again and the hooks are registered for the new place. Turn start-at-login off and on again in the menu.
 
 ## First run
 
