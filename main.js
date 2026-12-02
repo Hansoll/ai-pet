@@ -2188,7 +2188,7 @@ function demoSteps() {
   const titleA = en ? 'Build the desktop pet' : 'AI 펫 만들기';
   const working = view('a', 'working', titleA, tr('tool.edit', 'pet.html'));
   const waiting = view('a', 'waiting', titleA, tr('session.approval', tr('tool.run', 'npm test')));
-  const done = view('a', 'done', titleA, '', { endedAt: now, durationMs: 185000, last: en ? 'Done and checked: tests pass and the preview looks right.' : '완료: 시험과 미리보기까지 확인했습니다.' });
+  const done = view('a', 'done', titleA, '', { endedAt: now, durationMs: 185000, last: en ? 'Done and checked: all tests pass.' : '완료: 시험과 미리보기까지 확인했습니다.' });
   const failed = view('a', 'failed', titleA, tr('error.rate_limit'), { endedAt: now });
   const other = view('gemini:b', 'working', en ? 'Weekly review draft' : '주간 리뷰 초안', tr('tool.read', 'weekly.pptx'), { source: 'gemini' });
   const third = view('codex:c', 'done', en ? 'Spec review' : '기획서 검토', '', { endedAt: now, durationMs: 64000, source: 'codex', last: en ? 'I fixed the typos. Want to check it yourself?' : '오탈자를 고쳤습니다. 직접 확인해 보시겠어요?' });
