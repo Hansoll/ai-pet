@@ -8,7 +8,7 @@
 > **비공식 프로그램입니다.** 개인 프로젝트이며 Anthropic, OpenAI, Google이 만들거나 관여하거나 보증한 것이 아닙니다. "Claude"는 Anthropic, "Codex"는 OpenAI, "Gemini"는 Google의 상표입니다.
 
 Claude Code, 코덱스(Codex), Gemini CLI 세션의 진행 상황을 화면 위 펫 하나로 함께 보여 주는 데스크톱 프로그램입니다.
-작업 중인 내용을 말풍선으로 보여 주고, 끝나거나 승인이 필요하면 움직임과 소리로 알려 줍니다. 새 버전이 나오면 프로그램 안에서 바로 업데이트할 수 있습니다.
+작업 중인 내용을 말풍선으로 보여 주고, 끝나거나 승인이 필요하면 움직임과 소리로 알려 줍니다. 사용량 창에서는 Claude·코덱스·Gemini CLI의 사용 한도를 얼마나 썼는지 보고, 한도에 닿기 전에 알림을 받을 수 있습니다. 새 버전이 나오면 프로그램 안에서 바로 업데이트할 수 있습니다.
 
 ![상태별 모습](docs/images/ko/states.png)
 
@@ -103,6 +103,10 @@ Apple 칩 맥(macOS 26)에서 확인했습니다. Intel용은 Rosetta로 띄워 
 - **코덱스 펫 추가**: 목록의 **압축 파일에서 펫 추가**를 누르거나 창에 `.zip`을 끌어다 놓습니다. [codex-pets.net](https://codex-pets.net)에서 받은 파일을 그대로 넣으면 됩니다. 가져온 펫은 카드의 ×로 지웁니다.
 
 ### 사용량
+
+| | |
+|---|---|
+| ![사용량 창](docs/images/ko/usage.png) | ![사용량 알림](docs/images/ko/usage-alert.png) |
 
 메뉴의 **사용량…**을 누르거나 세션 목록의 사용량 줄을 누르면 사용량 창이 열립니다. 도구마다 카드 하나에 막대, 다시 채워지는 시각, 알림 기준, **목록에 표시**가 있습니다. Claude와 코덱스는 5시간·1주일, Gemini CLI는 그런 한도가 없어 모델별 하루 사용량(Pro, Flash)을 보여 줍니다. 기준은 도구와 창마다 따로 고르고(기본 80%, 끌 수 있음), 넘으면 창마다 한 번 알립니다. 코덱스는 세션 기록에서 읽습니다. Claude와 Gemini CLI는 처음에는 꺼져 있고, **조회 켜기**를 켜면 각 도구의 로그인 정보로 5분마다 `api.anthropic.com`이나 `cloudcode-pa.googleapis.com`에 묻습니다. 로그인 정보를 저장하거나 새로 받지 않습니다. Claude 로그인이 만료되면 `claude auth status`를 실행해 Claude Code가 스스로 새로 받게 하고, Gemini CLI 로그인이 만료되면 Gemini CLI를 다시 실행할 때까지 기다립니다.
 

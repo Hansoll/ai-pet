@@ -8,7 +8,7 @@
 > **Unofficial.** AI Pet is a personal project. It is not made by, affiliated with, or endorsed by Anthropic, OpenAI, or Google. "Claude" is a trademark of Anthropic, "Codex" of OpenAI, and "Gemini" of Google.
 
 A desktop pet that shows the progress of your Claude Code, Codex, and Gemini CLI sessions together.
-It shows what each session is doing in a speech bubble, and tells you with motion and sound when a turn is done or needs your approval. When a new version comes out, you can update from inside the app.
+It shows what each session is doing in a speech bubble, and tells you with motion and sound when a turn is done or needs your approval. The Usage window shows how much of your Claude, Codex, and Gemini CLI limits you have used, and the pet can warn you before you hit them. When a new version comes out, you can update from inside the app.
 
 ![Pet states](docs/images/en/states.png)
 
@@ -103,6 +103,10 @@ When several sessions run at once, the pet and bubble show the most urgent one, 
 - **Add a Codex pet**: press **Add pet from zip** in the list, or drop a `.zip` on the window. Files from [codex-pets.net](https://codex-pets.net) work as they are. Remove an imported pet with the × on its card.
 
 ### Usage
+
+| | |
+|---|---|
+| ![Usage window](docs/images/en/usage.png) | ![Usage alert](docs/images/en/usage-alert.png) |
 
 Open the Usage window with **Usage…** in the menu, or click the usage line in the session list. It has one card per tool with bars, reset times, alert thresholds, and **Show in list**. Claude and Codex show 5-hour and weekly usage; Gemini CLI has no such limits, so it shows daily usage per model (Pro, Flash). Each threshold is set separately (80% by default, or off), and the pet alerts once per window. Codex usage comes from its session history. Claude and Gemini CLI are off by default: when you turn on **Check usage**, the pet reads that tool's own sign-in and asks `api.anthropic.com` or `cloudcode-pa.googleapis.com` every 5 minutes. It never saves or renews your sign-in; if the Claude sign-in expires, it runs `claude auth status` so Claude Code renews it, and if the Gemini CLI sign-in expires, it waits until you run Gemini CLI again.
 

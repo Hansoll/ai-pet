@@ -1,6 +1,6 @@
 {
   "name": "ai-pet",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "Claude Code와 코덱스 세션 진행 상황을 보여 주는 데스크톱 펫 (코덱스 펫 리소스 호환)",
   "main": "main.js",
   "license": "MIT",
