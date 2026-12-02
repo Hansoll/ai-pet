@@ -9,7 +9,7 @@ const path = require('path');
 const config = require('../config.js');
 
 const ROOT = path.join(__dirname, '..');
-const SCREENS = ['pet.html', 'settings.html', 'welcome.html'];
+const SCREENS = ['pet.html', 'settings.html', 'welcome.html', 'usage.html'];
 
 // 프로젝트 파일을 글자로 읽는다
 function read(name) {
@@ -67,7 +67,7 @@ test('연결: 펫 꾸미기 창으로 옮긴 기능이 펫 화면과 메뉴에 �
 });
 
 test('연결: 화면은 보안 정책을 두고, 바깥 스크립트는 i18n.js와 pet3d.js만 읽고, HTML을 글자로 조립해 넣지 않는다', () => {
-  const allowed = { 'pet.html': ['i18n.js', 'pet3d.js'], 'settings.html': ['i18n.js', 'pet3d.js'], 'welcome.html': ['i18n.js'] };
+  const allowed = { 'pet.html': ['i18n.js', 'pet3d.js'], 'settings.html': ['i18n.js', 'pet3d.js'], 'welcome.html': ['i18n.js'], 'usage.html': ['i18n.js'] };
   for (const screen of SCREENS) {
     const text = read(screen);
     assert.match(text, /Content-Security-Policy" content="default-src 'none'/, `${screen}에 보안 정책이 없음`);
@@ -75,6 +75,14 @@ test('연결: 화면은 보안 정책을 두고, 바깥 스크립트는 i18n.js�
     assert.deepEqual(scripts, allowed[screen], `${screen}이 읽는 바깥 스크립트가 다름`);
     assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(text), `${screen}에 HTML을 글자로 넣는 코드가 있음`);
     for (const s of scripts) assert.ok(fs.existsSync(path.join(ROOT, s)), `${s}가 없음`);
+  }
+});
+
+test('연결: 화면 안의 스크립트는 문법 오류 없이 읽힌다', () => {
+  for (const screen of SCREENS) {
+    const blocks = Array.from(read(screen).matchAll(/<script>([\s\S]*?)<\/script>/g), (m) => m[1]);
+    assert.ok(blocks.length > 0, `${screen}에서 스크립트를 찾지 못함`);
+    for (const code of blocks) assert.doesNotThrow(() => new Function(code), `${screen}의 스크립트에 문법 오류가 있음`);
   }
 });
 
@@ -98,7 +106,33 @@ test('보안: 인터넷 연결은 updater.js만 하고, https로 GitHub의 정�
   assert.match(main, /require\('\.\/updater\.js'\)/);
 });
 
-test('보안: 업데이트 말고는 인터넷에 연결하지 않는다 (외부 주소, 네트워크 모듈, fetch가 없다)', () => {
+test('보안: 사용량 알림의 연결은 usage.js만 하고, https로 Anthropic API와 Gemini Code Assist API에만 간다 (토큰을 저장하거나 새로 받지 않는다)', () => {
+  const text = read('usage.js');
+  const modules = Array.from(text.matchAll(/require\(['"]([^'"]+)['"]\)/g), (m) => m[1]).sort();
+  assert.deepEqual(modules, ['child_process', 'fs', 'https', 'os', 'path'], 'usage.js가 불러오는 모듈이 다름');
+  assert.ok(!/\bfetch\(|XMLHttpRequest|WebSocket|http\.(get|request)|require\(['"]http['"]\)/.test(text), 'https 말고 다른 연결 방법이 있음');
+  assert.ok(!/http:\/\//.test(text), '암호화하지 않은 주소가 있음');
+  const claudeHost = /const CLAUDE_HOST = '([^']+)'/.exec(text);
+  const geminiHost = /const GEMINI_HOST = '([^']+)'/.exec(text);
+  assert.ok(claudeHost && geminiHost, 'CLAUDE_HOST, GEMINI_HOST를 찾지 못함');
+  assert.deepEqual(config.USAGE_ALLOWED_HOSTS, [claudeHost[1], geminiHost[1]]);
+  assert.equal(claudeHost[1], 'api.anthropic.com');
+  assert.equal(geminiHost[1], 'cloudcode-pa.googleapis.com');
+  // 코드에 적힌 다른 주소가 없다 (Google 로그인 서버 등)
+  assert.ok(!/https:\/\//.test(text), 'usage.js에 주소 글이 있음');
+  assert.ok(!/oauth2\.googleapis|accounts\.google|client_secret|client_id/.test(text), 'usage.js가 Google 로그인 서버나 OAuth 클라이언트를 씀');
+  // https.request는 한 곳뿐이고, 그 앞에서 두 목록(코드 안의 호스트, 설정의 허용 목록)을 모두 확인한다
+  assert.equal(text.split('https.request(').length - 1, 1, 'https.request가 여러 곳에 있음');
+  assert.match(text, /if \(!ALL_HOSTS\.includes\(opt\.host\) \|\| !\(allowedHosts \|\| \[\]\)\.includes\(opt\.host\)\)/);
+  assert.ok(text.indexOf('ALL_HOSTS.includes(opt.host)') < text.indexOf('https.request('), '허용 목록 확인이 요청보다 뒤에 있음');
+  // 토큰을 파일에 쓰거나 셸을 거쳐 명령을 돌리지 않는다
+  assert.ok(!/writeFile|appendFile|createWriteStream|\bexec\(|execSync|shell:\s*true/.test(text), 'usage.js가 파일을 쓰거나 셸을 씀');
+  assert.ok(!/refresh_token|grant_type/.test(text), 'usage.js가 토큰을 직접 새로 고침');
+  // 본체는 사용량을 usage.js로만 묻는다
+  assert.match(read('main.js'), /require\('\.\/usage\.js'\)/);
+});
+
+test('보안: 업데이트와 사용량 알림 말고는 인터넷에 연결하지 않는다 (외부 주소, 네트워크 모듈, fetch가 없다)', () => {
   const files = ['main.js', 'preload.js', 'config.js', 'pets.js', 'pet3d.js', 'sessions.js', 'watcher.js', 'claude-app.js', 'autostart.js',
     'hook-event.js', 'install-hooks.js', 'i18n.js', 'zip.js', 'pet-import.js'].concat(SCREENS);
   for (const name of files) {

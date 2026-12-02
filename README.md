@@ -66,7 +66,7 @@ Tested on an Apple silicon Mac (macOS 26). The Intel build was tested under Rose
 
 ![First run window](docs/images/en/welcome.png)
 
-The first run window shows the **History**, **Open**, and **Hooks** status for each tool. A tool that is not installed is folded into one line marked "Not installed", and shows up on its own once you install it. Open the window again any time with **Connection status…** in the menu. There is no sign-in or password, and the pet never reads passwords or tokens.
+The first run window shows the **History**, **Open**, and **Hooks** status for each tool. A tool that is not installed is folded into one line marked "Not installed", and shows up on its own once you install it. Open the window again any time with **Connection status…** in the menu. There is no sign-in or password. The pet reads a tool's saved sign-in only if you turn on **Check usage** in the Usage window.
 
 | Tool | History | Open | Hooks |
 |---|---|---|---|
@@ -88,7 +88,7 @@ The first run window shows the **History**, **Open**, and **Hooks** status for e
 | Click the bubble | Opens the session in the bubble. Click `+N` to see the session list |
 | Session list | When Claude, Codex, and Gemini CLI sessions are mixed, each row shows which tool it is from |
 | Drag the pet | Moves it (the position is remembered) |
-| Right-click / tray icon | Menu: Customize, session list, bubble and sound, start at login, approval alerts, language, new version alerts, check for updates, connection status, quit |
+| Right-click / tray icon | Menu: Customize, Usage, session list, bubble and sound, start at login, approval alerts, language, new version alerts, check for updates, connection status, hide pet (only with a tray icon; bring it back with **Show pet**), quit |
 
 When several sessions run at once, the pet and bubble show the most urgent one, in this order: needs your input → error → done → working.
 
@@ -102,6 +102,10 @@ When several sessions run at once, the pet and bubble show the most urgent one, 
 - **Size and color** apply to the real pet right away. Color works with the 3D pet (Mochi 3D).
 - **Add a Codex pet**: press **Add pet from zip** in the list, or drop a `.zip` on the window. Files from [codex-pets.net](https://codex-pets.net) work as they are. Remove an imported pet with the × on its card.
 
+### Usage
+
+Open the Usage window with **Usage…** in the menu, or click the usage line in the session list. It has one card per tool with bars, reset times, alert thresholds, and **Show in list**. Claude and Codex show 5-hour and weekly usage; Gemini CLI has no such limits, so it shows daily usage per model (Pro, Flash). Each threshold is set separately (80% by default, or off), and the pet alerts once per window. Codex usage comes from its session history. Claude and Gemini CLI are off by default: when you turn on **Check usage**, the pet reads that tool's own sign-in and asks `api.anthropic.com` or `cloudcode-pa.googleapis.com` every 5 minutes. It never saves or renews your sign-in; if the Claude sign-in expires, it runs `claude auth status` so Claude Code renews it, and if the Gemini CLI sign-in expires, it waits until you run Gemini CLI again.
+
 ## What the program does (security)
 
 | | Where | What |
@@ -114,10 +118,11 @@ When several sessions run at once, the pet and bubble show the most urgent one, 
 | Write | `~/.codex/hooks.json` | One Codex approval hook (backed up first, other hooks kept) |
 | Write | `~/.gemini/settings.json` | Three Gemini CLI hooks under `hooks` (backed up first, other settings and hooks kept) |
 | Connect | `api.github.com`, `github.com`, GitHub download servers | Only to check for and download new versions |
+| Connect | `api.anthropic.com`, `cloudcode-pa.googleapis.com` | Only to read usage, and only if you turn on **Check usage** in the Usage window (off by default). Reads the sign-in each tool saved (`~/.claude/.credentials.json` or the macOS keychain, `~/.gemini/oauth_creds.json`) and never changes it |
 | Write | `~/.claude-pet` | Settings, log, imported pets, hook launchers (the folder keeps the old name) |
 | Write | Windows: registry `Run` value · macOS: `~/Library/LaunchAgents` | Only if you turn on **Start at login** |
 
-- **The only internet use is the update check.** `updater.js` talks to GitHub over HTTPS and sends nothing but the request and its version. A test (`tests/wiring.test.js`) checks that no other file has network code or outside addresses. Downloads are checked against the release's `SHA256SUMS.txt` before anything changes.
+- **Internet use is limited to two things.** `updater.js` checks GitHub for new versions over HTTPS and sends nothing but the request and its version. If you turn on **Check usage** in the Usage window (off by default), `usage.js` asks `api.anthropic.com` (Claude) or `cloudcode-pa.googleapis.com` (Gemini CLI) for your usage with the sign-in that tool saved on your computer; the pet never stores, logs, or renews that sign-in itself. A test (`tests/wiring.test.js`) checks that no other file has network code or outside addresses. Downloads are checked against the release's `SHA256SUMS.txt` before anything changes.
 - **Imported pet archives** are checked: only `pet.json` and the sprite sheet are extracted. Executables, paths that leave the pet folder, oversized files and zip bombs are rejected.
 - **Found a security problem?** Please report it privately as described in [SECURITY.md](SECURITY.md), not in a public issue.
 

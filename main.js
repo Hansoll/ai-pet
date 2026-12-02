@@ -17,12 +17,14 @@ const hookSetup = require('./install-hooks.js');
 const petImport = require('./pet-import.js');
 const sessionTexts = require('./sessions.js');
 const updater = require('./updater.js');
+const { ClaudeUsage, GeminiUsage } = require('./usage.js');
 
 // ── 실행 옵션과 상수 ────────────────────────────────────────
 const ARGS = process.argv.slice(1);
 const HOOK_MODE = ARGS.includes(config.HOOK_ARG);                // Claude Code 훅이 실행 파일을 부른 경우 (이벤트만 기록하고 끝낸다)
 const PACKAGED = !!app.isPackaged;                               // 배포용 실행 파일(AIPet.exe)로 떴는지
 const WELCOME_ARG = ARGS.includes('--welcome');                  // 점검용: 처음 실행 창을 띄운다 (미리보기에서도)
+const USAGE_ARG = ARGS.includes('--usage');                      // 점검용: 시작 직후 사용량 창을 연다 (미리보기에서는 예시 값)
 const WELCOME_SAMPLE_ARG = ARGS.includes('--welcome-sample');    // 점검용: 미리보기의 처음 실행 창에 '모두 연결됨' 예시 값을 보여 준다 (GitHub 스크린샷용)
 const IMPORT_PET_ARG = argValue('--import-pet=');                // 점검용: 시작 직후 이 압축 파일을 펫으로 가져온다
 const LANG_ARG = argValue('--lang=');                            // 점검용: 이번 실행에만 쓸 언어 (ko, en)
@@ -91,6 +93,13 @@ const DEFAULT_STATE = {
   skippedVersion: '',                       // "나중에"를 누른 버전. 더 새 버전이 나오면 다시 알린다
   lastUpdateCheckAt: 0,                     // 마지막으로 새 버전을 확인한 시각
   updatedFrom: '',                          // 업데이트로 다시 뜨기 전의 버전 (다시 뜬 뒤 한 번 알리고 지운다)
+  usage: null,                              // 사용량 설정 (defaultUsage 모양). loadState가 채운다
+};
+// 사용량 도구별 항목: net(인터넷으로 묻는지 = 켜기 단추가 있는지), thresholds(알림 기준 이름). Gemini의 daily 기준은 Pro·Flash 모두에 쓴다
+const USAGE_SPEC = {
+  claude: { net: true, thresholds: ['fiveHour', 'weekly'] },
+  codex: { net: false, thresholds: ['fiveHour', 'weekly'] },
+  gemini: { net: true, thresholds: ['daily'] },
 };
 const COLOR_PATTERN = /^#[0-9a-f]{6}$/i;    // 저장하는 색의 형식
 
@@ -143,6 +152,23 @@ const codexWatcher = config.WATCH_CODEX ? new CodexWatcher({ dir: config.CODEX_S
 const codexIndex = config.WATCH_CODEX ? new CodexIndexReader({ file: config.CODEX_INDEX_FILE, config, log }) : null;
 const geminiWatcher = config.WATCH_GEMINI ? new GeminiWatcher({ dir: config.GEMINI_TMP_DIR, config, log, prefix: config.GEMINI_SESSION_PREFIX }) : null;
 const codexTitles = new Map();              // 코덱스 세션 ID → 제목 (세션 제목 파일에서 읽은 것)
+// Claude·Gemini CLI 사용량 (켰을 때만 묻는다). 토큰은 usage.js가 부를 때마다 각 도구의 파일에서 읽는다
+const claudeUsage = new ClaudeUsage({
+  allowedHosts: config.USAGE_ALLOWED_HOSTS, timeoutMs: config.CLAUDE_USAGE_TIMEOUT_MS, refreshMinMs: config.CLAUDE_REFRESH_MIN_MS,
+  cliTimeoutMs: config.CLAUDE_CLI_TIMEOUT_MS, backoffMs: config.CLAUDE_USAGE_BACKOFF_MS, claudeDir: config.CLAUDE_DIR,
+  userAgent: `ai-pet/${APP_VERSION}`, log,
+});
+const geminiUsage = new GeminiUsage({
+  allowedHosts: config.USAGE_ALLOWED_HOSTS, timeoutMs: config.CLAUDE_USAGE_TIMEOUT_MS, backoffMs: config.CLAUDE_USAGE_BACKOFF_MS,
+  geminiDir: config.GEMINI_HOME, userAgent: `ai-pet/${APP_VERSION}`, log,
+});
+const usageAlerted = new Set();             // 이미 알린 사용량 창 ("도구:창:초기화 시각"). 같은 창에서는 한 번만 알린다
+let usageWin = null;                        // 사용량 창 (열려 있을 때만)
+let usageWinReady = false;
+let lastUsageJson = '';                     // 사용량 창에 마지막으로 보낸 값 (같으면 다시 보내지 않는다)
+let usageInstalled = null;                  // 사용량 창을 열 때 확인한 도구 설치 여부 { claude, codex, gemini }
+let lastManualPollAt = 0;                   // 사용량 창의 "지금 확인"을 마지막으로 누른 시각
+let petHidden = false;                      // 메뉴의 "펫 숨기기"로 감췄는지 (저장하지 않는다. 다시 실행하면 보인다)
 
 // 지금 실행 중인 버전을 읽는다 (배포판과 개발용 실행 모두 프로그램 폴더의 package.json)
 function readAppVersion() {
@@ -218,10 +244,11 @@ function ensureDataDir() {
 
 // 저장된 설정을 읽는다. 없거나 깨졌으면 기본값
 function loadState() {
-  const s = Object.assign({}, DEFAULT_STATE);
+  const s = Object.assign({}, DEFAULT_STATE, { usage: readUsageState(null) });
   try {
     const parsed = JSON.parse(fs.readFileSync(config.STATE_FILE, 'utf8'));
     if (parsed && typeof parsed === 'object') {
+      s.usage = readUsageState(parsed);
       if (typeof parsed.petKey === 'string' && parsed.petKey) s.petKey = parsed.petKey;
       if (Number.isFinite(parsed.scale)) s.scale = clampScale(parsed.scale);
       else if (typeof parsed.scaleKey === 'string' && config.LEGACY_SCALES[parsed.scaleKey]) s.scale = config.LEGACY_SCALES[parsed.scaleKey];
@@ -256,6 +283,33 @@ function saveState() {
   } catch (e) {
     log(`설정 파일 저장 실패 (${config.STATE_FILE}): ${e.message}`);
   }
+}
+
+// 사용량 설정의 기본값: 인터넷으로 묻는 도구는 꺼 두고, 목록 표시는 켜고, 기준은 모두 80%
+function defaultUsage() {
+  const out = {};
+  for (const [tool, spec] of Object.entries(USAGE_SPEC)) {
+    out[tool] = spec.net ? { on: false, show: true } : { show: true };
+    for (const key of spec.thresholds) out[tool][key] = config.USAGE_THRESHOLD_DEFAULT;
+  }
+  return out;
+}
+
+// 저장된 사용량 설정을 읽는다. 예전 형식(usageThreshold, claudeUsage)은 새 형식으로 옮긴다
+function readUsageState(parsed) {
+  const out = defaultUsage();
+  if (!parsed || typeof parsed !== 'object') return out;
+  const choices = config.USAGE_THRESHOLD_CHOICES;
+  if (choices.includes(parsed.usageThreshold)) { out.claude.fiveHour = parsed.usageThreshold; out.codex.fiveHour = parsed.usageThreshold; }
+  if (typeof parsed.claudeUsage === 'boolean') out.claude.on = parsed.claudeUsage;
+  const saved = parsed.usage && typeof parsed.usage === 'object' ? parsed.usage : {};
+  for (const tool of Object.keys(USAGE_SPEC)) {
+    const v = saved[tool] && typeof saved[tool] === 'object' ? saved[tool] : {};
+    for (const key of Object.keys(out[tool])) {
+      if (typeof out[tool][key] === 'boolean' ? typeof v[key] === 'boolean' : choices.includes(v[key])) out[tool][key] = v[key];
+    }
+  }
+  return out;
 }
 
 // 크기 배율을 허용 범위와 단계에 맞춘다
@@ -586,7 +640,7 @@ function sendPet() {
 function settingsPayload() {
   // 미리보기 화면을 저장하는 점검 실행에서는 소리를 내지 않는다
   return {
-    sound: state.sound && !(DEMO_MODE && SNAPSHOT_DIR),
+    sound: state.sound && !petHidden && !(DEMO_MODE && SNAPSHOT_DIR),   // 펫을 숨긴 동안(화면 공유 등)에는 소리도 내지 않는다
     bubble: state.bubble,
     smooth: (state.smooth || FORCE_SMOOTH_ARG) && !NO_SMOOTH_ARG,
     lang: lang(),                           // 화면은 i18n.js로 이 언어의 문구를 꺼낸다
@@ -755,8 +809,195 @@ function applyCodexTitles(codexRecords) {
   }
 }
 
+// ── 사용량 알림 ─────────────────────────────────────────────
+
+// 지금 아는 사용량 (도구별, 모르거나 꺼져 있으면 null). 창 이름: Claude·코덱스 fiveHour·weekly, Gemini pro·flash
+function usageValues(now) {
+  return {
+    claude: state.usage.claude.on ? claudeUsage.view(now) : null,
+    codex: tracker.codexUsageAt(now),
+    gemini: state.usage.gemini.on ? geminiUsage.view(now) : null,
+  };
+}
+
+// 값의 창 이름 → 알림 기준 이름 (Gemini의 Pro·Flash는 하루 기준 하나를 함께 쓴다)
+function thresholdKey(tool, win) {
+  return tool === 'gemini' ? 'daily' : win;
+}
+
+// 펫 화면에 보낼 사용량: 목록에 표시하기로 한 도구만. thresholds는 화면이 기준을 넘은 값을 칠하는 데 쓴다
+function usageView(now) {
+  const values = usageValues(now);
+  const out = { thresholds: {} };
+  for (const [tool, spec] of Object.entries(USAGE_SPEC)) {
+    out.thresholds[tool] = {};
+    for (const key of spec.thresholds) out.thresholds[tool][key] = state.usage[tool][key];
+    out[tool] = state.usage[tool].show ? values[tool] : null;
+  }
+  return out;
+}
+
+// 기준을 넘은 창이 있으면 펫에 한 번 알린다 (목록 표시와 상관없이, 같은 창에서는 다시 알리지 않는다)
+function alertUsage(now) {
+  const values = usageValues(now);
+  for (const [tool, v] of Object.entries(values)) {
+    if (!v) continue;
+    for (const [win, w] of Object.entries(v)) {
+      if (!w || typeof w !== 'object' || !Number.isFinite(w.percent)) continue;
+      const threshold = state.usage[tool][thresholdKey(tool, win)];
+      if (!(threshold > 0) || w.percent < threshold) continue;
+      const key = `${tool}:${win}:${w.resetsAt}`;
+      if (usageAlerted.has(key)) continue;
+      usageAlerted.add(key);
+      log(`사용량 알림: ${tool} ${win} ${Math.round(w.percent)}% (기준 ${threshold}%)`);
+      send('pet:notify', { kind: 'usage', tool, window: win, percent: w.percent, resetsAt: w.resetsAt });
+    }
+  }
+}
+
+// 켜 둔 도구의 사용량을 묻는다 (tools를 주면 그 도구만). 끝나면 펫 화면과 사용량 창을 다시 그린다
+function pollUsage(tools) {
+  if (DEMO_MODE) return;
+  const jobs = [];
+  const want = (tool) => state.usage[tool].on && (!tools || tools.includes(tool));
+  if (want('claude')) jobs.push(claudeUsage.poll());
+  if (want('gemini')) jobs.push(geminiUsage.poll());
+  if (!jobs.length) return;
+  Promise.all(jobs)
+    .then(() => { tick(); sendUsageData(true); })
+    .catch((e) => log(`사용량 확인 오류: ${e.message}`));
+}
+
+// 사용량 창의 "지금 확인": 연달아 눌러도 정해 둔 간격 안에서는 다시 묻지 않는다
+function refreshUsageNow() {
+  const now = Date.now();
+  if (!DEMO_MODE) usageInstalled = detectUsageTools();
+  if (now - lastManualPollAt >= config.USAGE_MANUAL_MIN_MS) {
+    lastManualPollAt = now;
+    pollUsage();
+  }
+  tick();
+  sendUsageData(true);
+}
+
+// 도구가 이 PC에 있는지 (사용량 창을 열 때와 "지금 확인"에서만 본다)
+function detectUsageTools() {
+  const out = { claude: false, codex: false, gemini: false };
+  try { out.claude = fs.existsSync(config.CLAUDE_DIR); } catch (e) { log(`Claude 폴더 확인 실패: ${e.message}`); }
+  try { out.codex = !!config.WATCH_CODEX && claudeApp.detectCodex({ codexHome: config.CODEX_HOME, sessionsDir: config.CODEX_SESSIONS_DIR }).installed === true; } catch (e) { log(`코덱스 확인 실패: ${e.message}`); }
+  try { out.gemini = !!config.WATCH_GEMINI && hookSetup.geminiInstalled(config.GEMINI_HOME) === true; } catch (e) { log(`Gemini CLI 확인 실패: ${e.message}`); }
+  return out;
+}
+
+// 사용량 창에 보낼 자료: 도구마다 설정, 상태, 지금 값
+function usageWindowData() {
+  if (DEMO_MODE) return usageSample();
+  const now = Date.now();
+  const values = usageValues(now);
+  const found = usageInstalled || { claude: true, codex: true, gemini: true };
+  const statusOf = (tool, source) => {
+    if (!USAGE_SPEC[tool].net) return values[tool] ? 'ok' : 'none';
+    return state.usage[tool].on ? source.status : 'off';
+  };
+  return {
+    lang: lang(),
+    choices: config.USAGE_THRESHOLD_CHOICES,
+    tools: {
+      claude: Object.assign({ installed: found.claude, status: statusOf('claude', claudeUsage), view: values.claude }, state.usage.claude),
+      codex: Object.assign({ installed: found.codex, status: statusOf('codex', null), view: values.codex }, state.usage.codex),
+      gemini: Object.assign({ installed: found.gemini, status: statusOf('gemini', geminiUsage), view: values.gemini }, state.usage.gemini),
+    },
+  };
+}
+
+// 점검용 예시 값 (미리보기와 GitHub 스크린샷용, 실제 PC 상태와 무관)
+function usageSample() {
+  const now = Date.now();
+  const H = 3600 * 1000;
+  const u = state.usage;
+  return {
+    lang: lang(),
+    choices: config.USAGE_THRESHOLD_CHOICES,
+    tools: {
+      claude: Object.assign({}, u.claude, { on: true, installed: true, status: 'ok', view: { fiveHour: { percent: 82, resetsAt: now + 2 * H }, weekly: { percent: 41, resetsAt: now + 75 * H }, fetchedAt: now - 120000, stale: false } }),
+      codex: Object.assign({}, u.codex, { installed: true, status: 'ok', view: { fiveHour: { percent: 31, resetsAt: now + 4 * H }, weekly: { percent: 57, resetsAt: now + 110 * H } } }),
+      gemini: Object.assign({}, u.gemini, { on: true, installed: true, status: 'ok', view: { pro: { percent: 12, resetsAt: now + 9 * H }, flash: { percent: 3, resetsAt: now + 9 * H }, fetchedAt: now - 60000, stale: false } }),
+    },
+  };
+}
+
+// 사용량 창으로 자료를 보낸다 (force가 아니면 바뀌었을 때만)
+function sendUsageData(force) {
+  if (!usageWin || usageWin.isDestroyed() || !usageWinReady) return;
+  try {
+    const data = usageWindowData();
+    const json = JSON.stringify(data);
+    if (!force && json === lastUsageJson) return;
+    lastUsageJson = json;
+    usageWin.webContents.send('usage:data', data);
+  } catch (e) {
+    log(`사용량 창 전송 실패: ${e.message}`);
+  }
+}
+
+// 사용량 창에서 값 하나를 바꿨을 때: { tool, key, value }
+function setUsageOption(v) {
+  const o = v && typeof v === 'object' ? v : {};
+  const spec = Object.prototype.hasOwnProperty.call(USAGE_SPEC, o.tool) ? USAGE_SPEC[o.tool] : null;
+  if (!spec) return;
+  const cur = state.usage[o.tool];
+  let ok = false;
+  if (o.key === 'show' || (o.key === 'on' && spec.net)) ok = typeof o.value === 'boolean';
+  else if (spec.thresholds.includes(o.key)) ok = config.USAGE_THRESHOLD_CHOICES.includes(o.value);
+  if (!ok || cur[o.key] === o.value) { sendUsageData(true); return; }
+  cur[o.key] = o.value;
+  log(`사용량 설정: ${o.tool}.${o.key} = ${o.value}`);
+  saveState();
+  if (o.key === 'on' && o.value) pollUsage([o.tool]);
+  if (DEMO_MODE) pushSummary(Object.assign({}, lastSummary, { usage: usageView(Date.now()) }), true);
+  else tick();
+  sendUsageData(true);
+}
+
+// 사용량 창을 연다 (메뉴의 "사용량…"과 세션 목록의 사용량 줄)
+function openUsage() {
+  if (focusIfOpen(usageWin)) return;
+  usageWinReady = false;
+  lastUsageJson = '';
+  usageInstalled = DEMO_MODE ? null : detectUsageTools();
+  usageWin = createToolWindow('usage.html', config.USAGE_WINDOW_WIDTH, config.USAGE_WINDOW_HEIGHT, tr('usage.title'), '사용량', (closed) => {
+    if (usageWin !== closed) return;
+    usageWin = null;
+    usageWinReady = false;
+  });
+}
+
+// 사용량 창의 화면이 준비되면 자료를 보낸다
+function onUsageReady(event) {
+  if (!usageWin || usageWin.isDestroyed() || event.sender !== usageWin.webContents) return;
+  usageWinReady = true;
+  sendUsageData(true);
+  // 점검용: 미리보기에서 화면 저장 폴더를 주면 사용량 창도 그림으로 남긴다
+  if (DEMO_MODE && SNAPSHOT_DIR) {
+    setTimeout(() => {
+      if (!usageWin || usageWin.isDestroyed()) return;
+      const file = path.join(SNAPSHOT_DIR, `usage-${lang()}.png`);
+      usageWin.webContents.capturePage()
+        .then((image) => { fs.mkdirSync(SNAPSHOT_DIR, { recursive: true }); fs.writeFileSync(file, image.toPNG()); log(`화면 저장: ${file}`); })
+        .catch((e) => log(`사용량 창 저장 실패: ${e.message}`));
+    }, WELCOME_DELAY_MS);
+  }
+}
+
+// 사용량 창 닫기
+function closeUsage() {
+  if (!usageWin || usageWin.isDestroyed()) return;
+  try { usageWin.close(); } catch (e) { log(`사용량 창 닫기 실패: ${e.message}`); }
+}
+
 // 주기 작업: 새 기록과 훅 이벤트를 읽어 상태를 갱신한다
 function tick() {
+  if (DEMO_MODE) return;              // 미리보기는 가짜 요약만 보낸다
   const now = Date.now();
   try {
     // 훅 이벤트를 먼저 읽는다. 훅이 기록된 시점에는 그 앞의 기록 줄이 이미 디스크에 있기 때문이다
@@ -790,7 +1031,11 @@ function tick() {
     tracker.tick(now);
     acknowledgeSeenInApp();
     for (const note of tracker.drainNotifications()) send('pet:notify', { kind: note.kind, title: note.title });
-    pushSummary(tracker.summary(now), false);
+    const summary = tracker.summary(now);
+    summary.usage = usageView(now);
+    alertUsage(now);
+    pushSummary(summary, false);
+    sendUsageData(false);
   } catch (e) {
     log(`상태 갱신 중 오류: ${e.stack || e.message}`);
   }
@@ -898,8 +1143,12 @@ function menuTemplate() {
   }));
   const template = [
     { label: tr('menu.customize'), click: openSettings },      // 펫 고르기, 크기, 색상, 펫 추가, 목록 새로 고침은 이 창에 모여 있다
+    { label: tr('menu.usage'), click: openUsage },             // 도구별 사용량, 목록 표시, 알림 기준
     { label: tr('menu.sessions'), click: () => send('pet:toggle-list') },
-    { label: tr('menu.clearDone'), enabled: hasFinished, click: () => { tracker.acknowledge(); pushSummary(tracker.summary(Date.now()), true); } },
+    { label: tr('menu.clearDone'), enabled: hasFinished, click: () => { tracker.acknowledge(); pushSummary(Object.assign(tracker.summary(Date.now()), { usage: usageView(Date.now()) }), true); } },
+    { type: 'separator' },
+    // 화면 공유 때 감춘다. 다시 보이게 할 곳이 알림 영역 아이콘뿐이라 아이콘이 없으면 끈다
+    { label: tr(petHidden ? 'menu.showPet' : 'menu.hidePet'), enabled: petHidden || !!(tray && !tray.isDestroyed()), click: () => setPetHidden(!petHidden) },
     { type: 'separator' },
     { label: tr('menu.bubble'), type: 'checkbox', checked: state.bubble, click: (item) => { state.bubble = item.checked; saveState(); send('pet:settings', settingsPayload()); } },
     { label: tr('menu.sound'), type: 'checkbox', checked: state.sound, click: (item) => { state.sound = item.checked; saveState(); send('pet:settings', settingsPayload()); } },
@@ -917,6 +1166,20 @@ function menuTemplate() {
     { label: tr('menu.quit'), click: () => app.quit() },
   ];
   return template;
+}
+
+// 펫 창을 숨기거나 다시 보인다. 숨긴 동안에는 알림음도 끈다
+function setPetHidden(hidden) {
+  if (!win || win.isDestroyed()) return;
+  try {
+    if (hidden) win.hide();
+    else win.showInactive();
+    petHidden = hidden;
+    log(hidden ? '펫 숨김' : '펫 다시 보임');
+  } catch (e) {
+    log(`펫 ${hidden ? '숨기기' : '보이기'} 실패: ${e.message}`);
+  }
+  send('pet:settings', settingsPayload());
 }
 
 // 우클릭 메뉴를 띄운다
@@ -1400,6 +1663,8 @@ function setLanguage(code) {
   updateTrayTip();
   sendSettingsData();
   sendWelcomeData();
+  sendUsageData(true);
+  try { if (usageWin && !usageWin.isDestroyed()) usageWin.setTitle(tr('usage.title')); } catch (_) { /* 제목 실패는 무시 */ }
   try { if (settingsWin && !settingsWin.isDestroyed()) settingsWin.setTitle(tr('settings.title')); } catch (_) { /* 제목 실패는 무시 */ }
   try { if (welcomeWin && !welcomeWin.isDestroyed()) welcomeWin.setTitle(tr('welcome.title')); } catch (_) { /* 제목 실패는 무시 */ }
   log(`언어 바꿈: ${code}`);
@@ -1674,7 +1939,7 @@ function onRendererReady() {
   sendPet();
   pushSummary(lastSummary, true);
   sendUpdate();
-  if (win && !win.isDestroyed() && !win.isVisible()) win.showInactive();
+  if (win && !win.isDestroyed() && !win.isVisible() && !petHidden) win.showInactive();
 }
 
 // ── 업데이트 ────────────────────────────────────────────────
@@ -1903,6 +2168,15 @@ function demoSteps() {
   const failed = view('a', 'failed', titleA, tr('error.rate_limit'), { endedAt: now });
   const other = view('gemini:b', 'working', en ? 'Weekly review draft' : '주간 리뷰 초안', tr('tool.read', 'weekly.pptx'), { source: 'gemini' });
   const third = view('codex:c', 'done', en ? 'Spec review' : '기획서 검토', '', { endedAt: now, durationMs: 64000, source: 'codex' });
+  // 백그라운드 작업을 남기고 끝난 세션과, 5시간 사용량 (Claude는 기준을 넘음)
+  const bgDone = view('d', 'done', en ? 'Package the release' : '배포 묶음 만들기', '', { endedAt: now, durationMs: 241000, background: 1 });
+  const sample = usageSample().tools;
+  const usage = { thresholds: {} };
+  for (const [tool, spec] of Object.entries(USAGE_SPEC)) {
+    usage.thresholds[tool] = {};
+    for (const key of spec.thresholds) usage.thresholds[tool][key] = state.usage[tool][key];
+    usage[tool] = sample[tool].view;
+  }
   // 대표 세션 하나와 나머지 세션들로 요약을 만든다
   const several = (primary, rest) => {
     const list = [primary].concat(rest);
@@ -1919,9 +2193,11 @@ function demoSteps() {
     // 세 도구를 함께 쓸 때: 대표 세션이 코덱스·Gemini CLI면 말풍선 아랫줄 앞에 도구 이름이 붙는다
     { label: 'codex-waiting', summary: several(view('codex:c', 'waiting', third.title, tr('session.question'), { source: 'codex' }), [working, other]), notify: 'waiting' },
     { label: 'gemini-working', summary: several(other, [working, third]) },
+    { label: 'background', summary: one(bgDone), notify: 'done' },
+    { label: 'usage', summary: Object.assign(one(working), { usage }), notify: 'usage', notifyExtra: { tool: 'claude', window: 'fiveHour', percent: usage.claude.fiveHour.percent, resetsAt: usage.claude.fiveHour.resetsAt } },
   ].concat(UPDATE_DEMO_ARG ? [{ label: `update-${UPDATE_DEMO_ARG}`, summary: one(other), update: demoUpdate(UPDATE_DEMO_ARG) }] : [], [
     // 목록은 펼친 채로 남으므로 마지막에 둔다 (펼친 동안에는 업데이트 말풍선을 숨긴다)
-    { label: 'list', summary: { primary: waiting, sessions: [waiting, third, other], total: 3, counts: { working: 1, waiting: 1, done: 1, failed: 0 }, demoOpenList: true } },
+    { label: 'list', summary: { primary: waiting, sessions: [waiting, bgDone, third, other], total: 4, counts: { working: 1, waiting: 1, done: 2, failed: 0 }, usage, demoOpenList: true } },
   ]);
 }
 
@@ -2067,7 +2343,7 @@ function runDemo() {
     const step = steps[index % steps.length];
     pushSummary(step.summary, true);
     if (step.update !== undefined) { update = step.update || { phase: 'idle' }; sendUpdate(); }
-    if (step.notify) send('pet:notify', { kind: step.notify, title: (step.summary.primary && step.summary.primary.title) || '' });
+    if (step.notify) send('pet:notify', Object.assign({ kind: step.notify, title: (step.summary.primary && step.summary.primary.title) || '' }, step.notifyExtra || {}));
     log(`미리보기 단계: ${step.label}`);
     // 점검용: 단계마다 클릭·끌기를 대신 해 보고 연결을 확인한다
     for (const action of DEMO_CLICK ? demoClickScript(step.label) : []) {
@@ -2150,6 +2426,7 @@ function registerIpc() {
   ipcMain.on('pet:open-claude', openClaude);
   ipcMain.on('pet:set-scale', (_e, value) => setScale(value));
   ipcMain.on('pet:set-color', (_e, value) => setColor(value));
+  ipcMain.on('pet:open-usage', openUsage);
   ipcMain.on('pet:tray-icon', (_e, dataUrl) => onTrayIcon(dataUrl));
   ipcMain.on('pet:render-error', (_e, info) => onRenderError(info));
   ipcMain.on('pet:update-action', (_e, action) => onUpdateAction(String(action || '')));
@@ -2170,6 +2447,11 @@ function registerIpc() {
   ipcMain.on('welcome:ready', onWelcomeReady);
   ipcMain.on('welcome:recheck', recheckFromWelcome);
   ipcMain.on('welcome:close', closeWelcome);
+  // 사용량 창
+  ipcMain.on('usage:ready', onUsageReady);
+  ipcMain.on('usage:set', (_e, value) => setUsageOption(value));
+  ipcMain.on('usage:refresh', refreshUsageNow);
+  ipcMain.on('usage:close', closeUsage);
 }
 
 // 앱 시작
@@ -2196,11 +2478,14 @@ function start() {
     tick();
     timers.push(setInterval(tick, config.POLL_MS));
     timers.push(setInterval(checkHooksInstalled, HOOK_CHECK_MS));
+    pollUsage();
+    timers.push(setInterval(() => pollUsage(), config.USAGE_POLL_MS));
     if (SNAPSHOT_DIR) setTimeout(() => { captureLive().catch((e) => log(`화면 저장 오류: ${e.message}`)); }, LIVE_SNAPSHOT_DELAY_MS);
   }
   if (OPEN_SESSION_ARG) setTimeout(() => openSession(OPEN_SESSION_ARG, { force: true }), OPEN_ARG_DELAY_MS);
   // 처음 실행이면 Claude 연결 상태를 보여 준다 (미리보기에서는 --welcome을 줄 때만)
   if (WELCOME_ARG || (!DEMO_MODE && !state.welcomed)) setTimeout(openWelcome, WELCOME_DELAY_MS);
+  if (USAGE_ARG) setTimeout(openUsage, WELCOME_DELAY_MS);
   if (IMPORT_PET_ARG) {
     // 점검용: 펫 꾸미기 창이 뜬 뒤에 가져온다 (창에서 고른 것과 같은 결과를 보려고)
     setTimeout(() => { importPets([IMPORT_PET_ARG]).catch((e) => log(`펫 가져오기 오류: ${e.message}`)); }, OPEN_ARG_DELAY_MS * 2);

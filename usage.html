@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src file: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline' file:">
+<title>AI Pet</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --panel: #ffffff; --ink: #2b2622; --sub: #6f6862; --line: rgba(0, 0, 0, 0.12); --track: rgba(0, 0, 0, 0.08);
+    --accent: #e06a40; --accent-ink: #ffffff; --bar: #4f8fd6; --ok: #1f7a52; --warn: #b7791f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1f1e1c; --panel: #2a2826; --ink: #f3efea; --sub: #b5ada5; --line: rgba(255, 255, 255, 0.14); --track: rgba(255, 255, 255, 0.1);
+      --accent: #f08a5d; --accent-ink: #1f1e1c; --bar: #78aee8; --ok: #5fc995; --warn: #e5b45a;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--ink); user-select: none; -webkit-user-select: none; cursor: default; }
+  body { font-family: "Segoe UI", "Malgun Gothic", -apple-system, "Apple SD Gothic Neo", sans-serif; font-size: 13px; line-height: 1.45; display: flex; flex-direction: column; padding: 18px 20px 16px; gap: 10px; }
+  h1 { margin: 0; font-size: 18px; }
+  .lead { margin: 0; color: var(--sub); font-size: 12.5px; }
+  .cards { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow-y: auto; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 9px 12px 9px; }
+  .card > header { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; }
+  .card > header b { font-size: 14.5px; }
+  .card > header .status { margin-left: auto; font-size: 11.5px; color: var(--sub); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 330px; }
+  .card > header .status.warn { color: var(--warn); }
+  .card > header .status.ok { color: var(--ok); }
+  .card.missing > header b { color: var(--sub); }
+  .row { display: grid; grid-template-columns: 70px 1fr 42px 104px; gap: 0 10px; align-items: center; padding: 3px 0; }
+  .row .name { font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+  .meter { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .track { height: 8px; border-radius: 99px; background: var(--track); overflow: hidden; }
+  .fill { height: 100%; width: 0; border-radius: 99px; background: var(--bar); transition: width 0.3s ease; }
+  .fill.over { background: var(--accent); }
+  .meter small { color: var(--sub); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 15px; }
+  .pct { font-variant-numeric: tabular-nums; font-weight: 700; text-align: right; }
+  .pct.over { color: var(--accent); }
+  .alert { display: flex; align-items: center; justify-content: flex-end; gap: 5px; font-size: 11.5px; color: var(--sub); }
+  .opts { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 4px; padding-top: 6px; border-top: 1px dashed var(--line); font-size: 12px; color: var(--sub); }
+  .opts .alert { margin-left: auto; }
+  .check { display: flex; align-items: center; gap: 5px; cursor: pointer; }
+  .check input { margin: 0; accent-color: var(--accent); cursor: pointer; }
+  .note { margin: 2px 0 0; font-size: 11.5px; color: var(--sub); }
+  [hidden] { display: none !important; }
+  select { font: inherit; font-size: 12px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 7px; padding: 2px 4px; cursor: pointer; }
+  select:disabled { opacity: 0.5; cursor: default; }
+  .foot { display: flex; align-items: center; gap: 8px; margin-top: auto; justify-content: flex-end; }
+  button { font: inherit; color: inherit; padding: 7px 16px; border: 1px solid var(--line); border-radius: 9px; background: transparent; cursor: pointer; }
+  button:hover { background: rgba(127, 127, 127, 0.1); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 700; }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+</style>
+</head>
+<body>
+  <h1 data-i18n="usage.title"></h1>
+  <p class="lead" data-i18n="usage.lead"></p>
+  <div class="cards" id="cards"></div>
+  <div class="foot">
+    <button type="button" id="refresh" data-i18n="usage.refresh"></button>
+    <button type="button" class="primary" id="close" data-i18n="usage.close"></button>
+  </div>
+<script src="i18n.js"></script>
+<script>
+'use strict';
+(function () {
+  // ── 설정 상수 ─────────────────────────────────────────────
+  // 도구별 카드: 이름, 보여 줄 창(값 이름 → 기준 이름), 인터넷 조회 켜기 단추가 있는지, 아래 안내 문구
+  const TOOLS = [
+    { id: 'claude', name: 'pet.sourceClaude', net: true, tip: 'usage.onTipClaude', rows: [['fiveHour', 'fiveHour'], ['weekly', 'weekly']] },
+    { id: 'codex', name: 'pet.sourceCodex', net: false, note: 'usage.codexNote', rows: [['fiveHour', 'fiveHour'], ['weekly', 'weekly']] },
+    { id: 'gemini', name: 'welcome.groupGemini', net: true, tip: 'usage.onTipGemini', note: 'usage.geminiNote', daily: true, rows: [['pro', null], ['flash', null]] },
+  ];
+  const OK_STATUS = ['ok'];
+  const QUIET_STATUS = ['off', 'idle', 'none'];
+  const RERENDER_MS = 30 * 1000;     // "몇 분 전" 문구를 새로 쓰는 주기
+
+  const el = { cards: document.getElementById('cards'), refresh: document.getElementById('refresh'), close: document.getElementById('close') };
+  const api = window.petApi;
+  let data = { lang: 'ko', choices: [], tools: {} };
+
+  // 지금 언어의 문구를 꺼낸다
+  function T(key, ...args) {
+    return window.I18N ? window.I18N.t(data.lang, key, ...args) : key;
+  }
+
+  // 요소 하나를 만든다 (글은 textContent로만 넣는다)
+  function make(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+
+  // "3분", "2시간 5분" 같은 경과 시간
+  function ago(ms) {
+    const min = Math.max(0, Math.round(ms / 60000));
+    if (min < 60) return data.lang === 'ko' ? `${min}분` : `${min} min`;
+    const h = Math.floor(min / 60);
+    const m = min % 60;
+    if (data.lang === 'ko') return m ? `${h}시간 ${m}분` : `${h}시간`;
+    return m ? `${h} h ${m} min` : `${h} h`;
+  }
+
+  // 초기화 시각: 하루 안이면 "15:40", 그 뒤면 "12/5 (금) 15:40"
+  function resetText(ms) {
+    const d = new Date(ms);
+    if (!Number.isFinite(d.getTime())) return '';
+    const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    if (ms - Date.now() < 20 * 3600 * 1000) return hm;
+    let wd = '';
+    try { wd = d.toLocaleDateString(data.lang, { weekday: 'short' }); } catch (_) { wd = ''; }
+    return `${d.getMonth() + 1}/${d.getDate()}${wd ? ` (${wd})` : ''} ${hm}`;
+  }
+
+  // 기준 고르기 상자
+  function thresholdSelect(tool, key, value, disabled) {
+    const select = make('select');
+    for (const v of data.choices) {
+      const option = make('option', '', v > 0 ? `${v}%` : T('usage.off'));
+      option.value = String(v);
+      option.selected = v === value;
+      select.appendChild(option);
+    }
+    select.disabled = !!disabled;
+    select.addEventListener('change', () => { if (api) api.setUsageOption(tool, key, Number(select.value)); });
+    return select;
+  }
+
+  // 켜고 끄는 상자
+  function checkbox(tool, key, checked, labelKey, tipKey) {
+    const label = make('label', 'check');
+    const input = make('input');
+    input.type = 'checkbox';
+    input.checked = !!checked;
+    input.addEventListener('change', () => { if (api) api.setUsageOption(tool, key, input.checked); });
+    label.appendChild(input);
+    label.appendChild(make('span', '', T(labelKey)));
+    if (tipKey) label.title = T(tipKey);
+    return label;
+  }
+
+  // 사용량 한 줄: 이름, 막대(아래에 초기화 시각), 퍼센트, 알림 기준
+  function meterRow(spec, t, win, thresholdName) {
+    const row = make('div', 'row');
+    const w = t.view && t.view[win];
+    const has = w && Number.isFinite(w.percent);
+    const limitKey = spec.daily ? 'daily' : thresholdName;
+    const limit = Number(t[limitKey]) || 0;
+    const over = has && limit > 0 && w.percent >= limit;
+    row.appendChild(make('span', 'name', T(`usage.${win}`)));
+    const meter = make('div', 'meter');
+    const track = make('div', 'track');
+    const fill = make('div', over ? 'fill over' : 'fill');
+    fill.style.width = has ? `${Math.max(0, Math.min(100, w.percent))}%` : '0';
+    track.appendChild(fill);
+    meter.appendChild(track);
+    meter.appendChild(make('small', '', has && Number.isFinite(w.resetsAt) ? T('usage.reset', resetText(w.resetsAt)) : ''));
+    row.appendChild(meter);
+    row.appendChild(make('span', over ? 'pct over' : 'pct', has ? `${Math.round(w.percent)}%` : '–'));
+    const alert = make('label', 'alert');
+    if (thresholdName) {
+      alert.appendChild(make('span', '', T('usage.alert')));
+      alert.appendChild(thresholdSelect(spec.id, thresholdName, t[thresholdName], spec.net && !t.on));
+    }
+    row.appendChild(alert);
+    return row;
+  }
+
+  // 카드 머리의 상태 글: 상태 문구, 받은 지 얼마나 됐는지
+  function statusText(spec, t) {
+    const parts = [T(`usage.status.${spec.id}.${t.status}`)];
+    if (t.view && Number.isFinite(t.view.fetchedAt) && t.status !== 'off') parts.push(T('usage.fetched', ago(Date.now() - t.view.fetchedAt)));
+    return parts.join(' · ');
+  }
+
+  // 도구 카드 하나
+  function card(spec) {
+    const t = data.tools[spec.id];
+    const box = make('section', 'card');
+    const head = make('header');
+    head.appendChild(make('b', '', T(spec.name)));
+    if (!t || !t.installed) {
+      box.classList.add('missing');
+      head.appendChild(make('span', 'status', T('usage.notInstalled')));
+      box.appendChild(head);
+      return box;
+    }
+    const status = make('span', 'status', statusText(spec, t));
+    if (OK_STATUS.includes(t.status)) status.classList.add('ok');
+    else if (!QUIET_STATUS.includes(t.status)) status.classList.add('warn');
+    status.title = status.textContent;
+    head.appendChild(status);
+    box.appendChild(head);
+    for (const [win, thresholdName] of spec.rows) box.appendChild(meterRow(spec, t, win, thresholdName));
+    const opts = make('div', 'opts');
+    if (spec.net) opts.appendChild(checkbox(spec.id, 'on', t.on, 'usage.on', spec.tip));
+    opts.appendChild(checkbox(spec.id, 'show', t.show, 'usage.show'));
+    if (spec.daily) {
+      const alert = make('label', 'alert');
+      alert.appendChild(make('span', '', T('usage.alertDaily')));
+      alert.appendChild(thresholdSelect(spec.id, 'daily', t.daily, spec.net && !t.on));
+      opts.appendChild(alert);
+    }
+    box.appendChild(opts);
+    if (spec.note) box.appendChild(make('p', 'note', T(spec.note)));
+    return box;
+  }
+
+  // 본체가 보낸 값을 믿기 전에 모양을 확인한다
+  function tidy(next) {
+    const out = { lang: data.lang, choices: data.choices, tools: {} };
+    if (!next || typeof next !== 'object') return out;
+    if (typeof next.lang === 'string' && /^[a-z]{2}$/.test(next.lang)) out.lang = next.lang;
+    if (Array.isArray(next.choices)) out.choices = next.choices.filter((v) => Number.isFinite(v));
+    const tools = next.tools && typeof next.tools === 'object' ? next.tools : {};
+    for (const spec of TOOLS) {
+      const t = tools[spec.id];
+      if (!t || typeof t !== 'object') continue;
+      const view = {};
+      const v = t.view && typeof t.view === 'object' ? t.view : null;
+      for (const [win] of spec.rows) {
+        const w = v && v[win];
+        view[win] = w && Number.isFinite(w.percent) ? { percent: w.percent, resetsAt: Number.isFinite(w.resetsAt) ? w.resetsAt : null } : null;
+      }
+      view.fetchedAt = v && Number.isFinite(v.fetchedAt) ? v.fetchedAt : null;
+      out.tools[spec.id] = {
+        installed: t.installed === true,
+        on: t.on === true,
+        show: t.show !== false,
+        status: typeof t.status === 'string' && /^[a-zA-Z]+$/.test(t.status) ? t.status : 'idle',
+        fiveHour: Number.isFinite(t.fiveHour) ? t.fiveHour : 0,
+        weekly: Number.isFinite(t.weekly) ? t.weekly : 0,
+        daily: Number.isFinite(t.daily) ? t.daily : 0,
+        view,
+      };
+    }
+    return out;
+  }
+
+  // 화면 전체를 지금 값으로 그린다
+  function render() {
+    document.documentElement.lang = data.lang;
+    document.title = T('usage.title');
+    for (const node of document.querySelectorAll('[data-i18n]')) node.textContent = T(node.dataset.i18n);
+    // 고르는 중인 상자가 있으면 다시 그리지 않는다 (열린 목록이 닫히지 않게)
+    if (document.activeElement && document.activeElement.tagName === 'SELECT' && el.cards.contains(document.activeElement)) return;
+    el.cards.textContent = '';
+    for (const spec of TOOLS) el.cards.appendChild(card(spec));
+  }
+
+  // 점검용: 지금 보여 주는 값
+  window.usageDebug = () => {
+    const out = { lang: data.lang };
+    for (const c of el.cards.querySelectorAll('.card')) {
+      out[c.querySelector('b').textContent] = [c.querySelector('.status') ? c.querySelector('.status').textContent : '']
+        .concat([...c.querySelectorAll('.row')].map((r) => `${r.querySelector('.name').textContent} ${r.querySelector('.pct').textContent}`)).join(' | ');
+    }
+    return out;
+  };
+
+  // ── 진입점 ────────────────────────────────────────────────
+  render();
+  if (!api) return;
+  el.refresh.addEventListener('click', () => api.refreshUsage());
+  el.close.addEventListener('click', () => api.closeUsage());
+  window.addEventListener('keydown', (e) => { if (e.key === 'Escape') api.closeUsage(); });
+  api.onUsageData((next) => { data = tidy(next); render(); });
+  setInterval(render, RERENDER_MS);
+  api.usageReady();
+})();
+</script>
+</body>
+</html>

@@ -68,6 +68,8 @@ module.exports = {
   GEMINI_SESSION_PREFIX: 'gemini:',    // Gemini CLI 세션을 구분하는 앞 글자
   WELCOME_WINDOW_WIDTH: 460,
   WELCOME_WINDOW_HEIGHT: 660,
+  USAGE_WINDOW_WIDTH: 520,             // 사용량 창의 안쪽 크기 (usage.html의 배치가 이 크기에 맞춰져 있다)
+  USAGE_WINDOW_HEIGHT: 650,
 
   // ── 감시 주기와 한도 ─────────────────────────────────────
   POLL_MS: 1000,                       // 추적 중인 기록 파일을 확인하는 주기
@@ -93,7 +95,7 @@ module.exports = {
   CODEX_DEEP_SCAN_MS: 60 * 1000,       // 오래된 날짜 폴더까지 훑는 주기 (예전 대화를 다시 이어 쓰는 경우)
   CODEX_INDEX_TAIL_BYTES: 256 * 1024,  // 시작할 때 읽는 코덱스 세션 제목 파일의 끝부분 크기
 
-  // ── 업데이트 (프로그램에서 유일하게 인터넷에 연결하는 기능. updater.js) ─────
+  // ── 업데이트 (인터넷에 연결하는 두 기능 중 하나. updater.js. 다른 하나는 사용량 알림의 usage.js) ─────
   UPDATE_REPO: 'Hansoll/ai-pet',       // 새 버전을 확인하는 GitHub 저장소 (Releases의 최신판)
   UPDATE_FIRST_CHECK_MS: 60 * 1000,    // 시작한 뒤 처음 확인하기까지 기다리는 시간
   UPDATE_CHECK_MS: 24 * 60 * 60 * 1000,  // 그 뒤 확인하는 주기
@@ -103,6 +105,17 @@ module.exports = {
   UPDATE_MAX_ENTRIES: 300,             // 그 안의 항목 수 한도
   UPDATE_ALLOWED_HOSTS: ['api.github.com', 'github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com'],   // 연결해도 되는 곳 (받기는 github.com에서 이 두 곳으로 넘어간다)
   RELEASE_INFO_FILE: 'release.json',   // 배포판의 프로그램 폴더에만 있는 파일. 없으면 개발용 실행으로 보고 스스로 바꾸지 않는다
+
+  // ── 사용량 알림 (Claude·Gemini CLI는 usage.js가 인터넷으로 묻고, 코덱스는 기록에서 읽는다) ─────
+  USAGE_ALLOWED_HOSTS: ['api.anthropic.com', 'cloudcode-pa.googleapis.com'],   // usage.js가 연결해도 되는 곳 (Claude, Gemini CLI)
+  USAGE_THRESHOLD_DEFAULT: 80,         // 알릴 기준 (%). 사용량 창에서 도구·창마다 바꾼다
+  USAGE_THRESHOLD_CHOICES: [0, 50, 60, 70, 75, 80, 85, 90, 95],   // 고를 수 있는 기준 (0은 알리지 않음)
+  USAGE_POLL_MS: 5 * 60 * 1000,        // Claude·Gemini 사용량을 묻는 주기
+  USAGE_MANUAL_MIN_MS: 30 * 1000,      // 사용량 창의 "지금 확인"을 연달아 눌러도 이 간격 안에서는 다시 묻지 않는다
+  CLAUDE_USAGE_TIMEOUT_MS: 15 * 1000,  // 요청 한 번의 시간 한도 (Gemini도 같은 값)
+  CLAUDE_USAGE_BACKOFF_MS: 15 * 60 * 1000,   // 너무 잦은 요청(429)이라는 답을 받으면 쉬는 시간 (Gemini도 같은 값)
+  CLAUDE_REFRESH_MIN_MS: 30 * 60 * 1000,     // 만료된 토큰 때문에 claude auth status를 돌리는 최소 간격
+  CLAUDE_CLI_TIMEOUT_MS: 30 * 1000,    // claude auth status 한 번의 시간 한도
 
   // ── 화면 ─────────────────────────────────────────────────
   SCALE_MIN: 0.25,                     // 펫 크기 배율 범위 (1.0 = 한 칸 192x208 그대로)

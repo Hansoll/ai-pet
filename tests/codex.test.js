@@ -160,3 +160,28 @@ test('claude-app: 코덱스 세션은 codex://threads/<ID> 링크로 열고, 형
   assert.equal(claudeApp.codexLink(KEY), `codex://threads/${ID}`);
   assert.equal(claudeApp.codexLink('codex:../../x'), claudeApp.CODEX_APP_LINK);
 });
+
+// ── 사용량 (레딧 피드백 2026-12-02: 5시간 한도에 가까우면 미리 알림) ──
+test('applyCodex: token_count의 5시간·1주일 창 사용량을 기억하고, 초기화 시각이 지나면 버린다', () => {
+  const tracker = new SessionTracker();
+  const now = Date.parse('2026-11-30T05:00:00.000Z');
+  const resets = Math.floor(now / 1000) + 3600;
+  const line = (ms, percent, windowMinutes) => ({
+    timestamp: new Date(ms).toISOString(), type: 'event_msg',
+    payload: { type: 'token_count', rate_limits: { limit_id: 'codex',
+      primary: { used_percent: percent, window_minutes: windowMinutes, resets_at: resets },
+      secondary: { used_percent: 3, window_minutes: 10080, resets_at: resets + 86400 } } },
+  });
+  assert.equal(tracker.codexUsageAt(now), null, '받기 전에는 null');
+  tracker.applyCodex(KEY, line(now - 2000, 72.5, 300), { now });
+  assert.deepEqual(tracker.codexUsageAt(now), { fiveHour: { percent: 72.5, resetsAt: resets * 1000 }, weekly: { percent: 3, resetsAt: (resets + 86400) * 1000 } });
+  // 더 이른 기록(다른 세션의 옛 줄)은 덮어쓰지 않는다
+  tracker.applyCodex(KEY, line(now - 5000, 10, 300), { now });
+  assert.equal(tracker.codexUsageAt(now).fiveHour.percent, 72.5);
+  // 5시간 창이 없는 기록은 무시한다
+  tracker.applyCodex(KEY, line(now - 1000, 99, 60), { now });
+  assert.equal(tracker.codexUsageAt(now).fiveHour.percent, 72.5);
+  assert.equal(tracker.codexUsageAt(resets * 1000 + 1).fiveHour, null, '5시간 창의 초기화 시각이 지나면 그 창만 null');
+  assert.equal(tracker.codexUsageAt(resets * 1000 + 1).weekly.percent, 3);
+  assert.equal(tracker.codexUsageAt((resets + 86400) * 1000 + 1), null, '둘 다 지나면 null');
+});

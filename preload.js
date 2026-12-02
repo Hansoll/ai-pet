@@ -1,4 +1,4 @@
-// 화면(pet.html, settings.html, welcome.html)과 본체(main.js) 사이의 통신 통로. 화면에는 아래 함수들만 노출한다.
+// 화면(pet.html, settings.html, welcome.html, usage.html)과 본체(main.js) 사이의 통신 통로. 화면에는 아래 함수들만 노출한다.
 'use strict';
 
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
@@ -42,6 +42,7 @@ contextBridge.exposeInMainWorld('petApi', {
   sheetError: (key, reason) => ipcRenderer.send('pet:sheet-error', { key: String(key || ''), reason: String(reason || '') }),
   renderError: (key, reason) => ipcRenderer.send('pet:render-error', { key: String(key || ''), reason: String(reason || '') }),
   updateAction: (action) => ipcRenderer.send('pet:update-action', String(action || '')),
+  openUsage: () => ipcRenderer.send('pet:open-usage'),
   // 본체 → 펫 꾸미기 창
   onSettingsData: listen('settings:data'),
   onSettingsResult: listen('settings:result'),
@@ -75,4 +76,13 @@ contextBridge.exposeInMainWorld('petApi', {
   welcomeReady: () => ipcRenderer.send('welcome:ready'),
   welcomeRecheck: () => ipcRenderer.send('welcome:recheck'),
   closeWelcome: () => ipcRenderer.send('welcome:close'),
+  // 본체 → 사용량 창
+  onUsageData: listen('usage:data'),
+  // 사용량 창 → 본체: 값 하나 바꾸기 { tool, key, value } (key는 on, show, fiveHour, weekly, daily)
+  usageReady: () => ipcRenderer.send('usage:ready'),
+  setUsageOption: (tool, key, value) => ipcRenderer.send('usage:set', {
+    tool: String(tool || ''), key: String(key || ''), value: typeof value === 'boolean' ? value : Number(value),
+  }),
+  refreshUsage: () => ipcRenderer.send('usage:refresh'),
+  closeUsage: () => ipcRenderer.send('usage:close'),
 });

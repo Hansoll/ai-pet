@@ -21,7 +21,17 @@ const DEFAULTS = {
   DUPLICATE_START_MS: 5 * 1000,    // 훅과 기록이 같은 턴 시작을 두 번 알릴 때 무시하는 간격
   CODEX_SESSION_PREFIX: 'codex:',  // 코덱스 세션 ID 앞에 붙는 글자 (config.js와 같은 값)
   GEMINI_SESSION_PREFIX: 'gemini:',  // Gemini CLI 세션 ID 앞에 붙는 글자 (config.js와 같은 값)
+  BACKGROUND_FORGET_MS: 12 * 60 * 60 * 1000,   // 끝 알림이 오지 않은 백그라운드 작업을 잊는 시간
+  USAGE_WINDOWS: { fiveHour: 300, weekly: 10080 },   // 사용량 창 이름 → 코덱스 기록의 window_minutes (5시간, 1주일)
 };
+// Claude 도구 결과가 백그라운드 작업을 시작했다는 표시 (구조 값이 없는 옛 기록용 글자 표시)
+const BACKGROUND_TEXT = /running in background with ID|Async agent launched|working in the background/;
+// 백그라운드 작업이 끝났다는 알림. 시작한 도구 호출의 ID가 들어 있다
+const TASK_NOTIFICATION_TOOL_ID = /<task-notification>[\s\S]*?<tool-use-id>([A-Za-z0-9_-]+)<\/tool-use-id>/;
+const TASK_NOTIFICATION_TASK_ID = /<task-notification>[\s\S]*?<task-id>([A-Za-z0-9_-]+)<\/task-id>/;
+const AGENT_MESSAGE_FROM = /^\s*<agent-message from="([A-Za-z0-9_-]+)">/;
+// 백그라운드 작업을 멈추는 도구 (입력의 작업 ID 이름)
+const STOP_TOOLS = { TaskStop: 'task_id', KillShell: 'shell_id', KillBash: 'shell_id' };
 // Gemini CLI 도구 호출이 끝났음을 뜻하는 상태 (이 상태로 바뀌면 승인 대기가 풀린 것이다)
 const GEMINI_DONE_STATUS = new Set(['success', 'error', 'cancelled', 'canceled', 'completed', 'failed']);
 // 코덱스에서 답을 기다리며 멈추는 도구 (비동기로 묻는 도구는 턴이 끝날 때 질문이 남아 있는지로 판단한다)
@@ -205,6 +215,7 @@ class SessionTracker {
     this.hooksInstalled = !!o.hooksInstalled;
     this.sessions = new Map();
     this.notifications = [];
+    this.codexUsage = {};     // 코덱스 사용량: { fiveHour, weekly } 각각 { percent, resetsAt(ms), at(ms) }
   }
 
   // 훅 등록 여부를 알려 준다 (느린 도구의 안내 문구에 사용)
@@ -229,6 +240,7 @@ class SessionTracker {
         durationMs: null,
         acknowledged: false,
         pendingTools: new Map(),
+        background: new Map(),   // 아직 끝나지 않은 백그라운드 작업: 시작한 도구 호출 ID → { at: 시작 시각, taskId }. 턴이 바뀌어도 남는다
         codexQuestion: false,    // 코덱스: 이번 턴의 마지막 답에 사용자에게 묻는 질문이 있는지
         pendingEndAt: null,
         pendingEndReplay: false,
@@ -365,15 +377,60 @@ class SessionTracker {
       case 'system':
         this._onSystem(s, rec, ts, now, replay);
         return;
+      case 'attachment':
+        // 작업 중에 도착한 알림은 대기열 명령으로 붙는다 (백그라운드 작업 끝 알림 포함)
+        if (rec.attachment && rec.attachment.type === 'queued_command') this._endBackground(s, rec.attachment.prompt);
+        return;
       default:
         return;
     }
+  }
+
+  // 도구 결과 중 백그라운드로 시작한 작업을 기억한다 (Bash의 run_in_background, 백그라운드 에이전트 등)
+  _trackBackground(s, rec, content, ts) {
+    const results = content.filter((b) => b && b.type === 'tool_result' && typeof b.tool_use_id === 'string' && b.tool_use_id);
+    const r = rec.toolUseResult && typeof rec.toolUseResult === 'object' ? rec.toolUseResult : null;
+    if (r) {
+      // 기록 줄의 구조 값은 결과가 하나일 때만 그 결과의 것으로 본다
+      if (results.length !== 1) return;
+      // Bash는 backgroundTaskId, 백그라운드 에이전트는 isAsync와 agentId (앞에서 끝난 에이전트에도 agentId가 붙으므로 isAsync를 함께 본다)
+      const asyncAgent = r.isAsync === true || r.status === 'async_launched';
+      const taskId = typeof r.backgroundTaskId === 'string' && r.backgroundTaskId ? r.backgroundTaskId
+        : asyncAgent && typeof r.agentId === 'string' ? r.agentId : '';
+      if (taskId || asyncAgent) s.background.set(results[0].tool_use_id, { at: ts, taskId });
+      return;
+    }
+    // 구조 값이 없는 옛 기록만 결과 글의 첫머리로 알아본다 (명령 출력에 같은 글이 섞인 경우를 피하려고 첫머리만 본다)
+    for (const b of results) {
+      const head = extractText(b.content).trimStart().slice(0, 80);
+      if (BACKGROUND_TEXT.test(head) && /^(Command running|Async agent)/.test(head)) s.background.set(b.tool_use_id, { at: ts, taskId: '' });
+    }
+  }
+
+  // 백그라운드 작업이 끝났다는 알림이면 그 작업을 지운다
+  _endBackground(s, text) {
+    if (typeof text !== 'string') return;
+    // 백그라운드 에이전트가 끝나며 보낸 보고 (<agent-message from="에이전트 ID">)
+    const agent = AGENT_MESSAGE_FROM.exec(text);
+    if (agent) this._stopBackground(s, agent[1]);
+    if (!text.includes('<task-notification>')) return;
+    const m = TASK_NOTIFICATION_TOOL_ID.exec(text);
+    if (m && s.background.delete(m[1])) return;
+    const t = TASK_NOTIFICATION_TASK_ID.exec(text);
+    if (t) this._stopBackground(s, t[1]);
+  }
+
+  // 작업 ID로 백그라운드 작업을 지운다 (TaskStop으로 멈춘 작업은 끝 알림이 오지 않는다)
+  _stopBackground(s, taskId) {
+    if (typeof taskId !== 'string' || !taskId) return;
+    for (const [id, b] of s.background) if (b.taskId === taskId) s.background.delete(id);
   }
 
   // 사용자 쪽 기록(새 요청, 도구 결과, 중단)을 반영한다
   _onUser(s, rec, ts, now, replay) {
     const content = rec.message && rec.message.content;
     if (Array.isArray(content) && content.some((b) => b && b.type === 'tool_result')) {
+      this._trackBackground(s, rec, content, ts);
       const resolved = [];
       for (const b of content) {
         if (!b || b.type !== 'tool_result' || !b.tool_use_id) continue;
@@ -393,8 +450,9 @@ class SessionTracker {
       this._resume(s, ts, remaining.length ? remaining[remaining.length - 1].detail : L('session.thinking'));
       return;
     }
-    if (rec.isMeta === true) return;   // 시스템이 덧붙인 보조 기록
     const text = extractText(content).trimStart();
+    this._endBackground(s, text);      // 백그라운드 작업 끝 알림 (보조 기록으로 와도 반영한다)
+    if (rec.isMeta === true) return;   // 시스템이 덧붙인 보조 기록
     const hasImage = Array.isArray(content) && content.some((b) => b && b.type === 'image');
     if (!text && !hasImage) return;
     if (text.startsWith('[Request interrupted')) { this._toIdle(s, ts); return; }
@@ -404,9 +462,12 @@ class SessionTracker {
 
   // 어시스턴트 쪽 기록(생각, 답변, 도구 호출, 종료)을 반영한다
   _onAssistant(s, rec, ts, now, replay) {
-    if (this._isStale(s, ts)) return;
     const msg = rec.message && typeof rec.message === 'object' ? rec.message : {};
     const blocks = Array.isArray(msg.content) ? msg.content : [];
+    for (const b of blocks) {
+      if (b && b.type === 'tool_use' && STOP_TOOLS[b.name] && b.input) this._stopBackground(s, b.input[STOP_TOOLS[b.name]]);
+    }
+    if (this._isStale(s, ts)) return;
     if (rec.isApiErrorMessage === true) {
       this._finish(s, 'failed', ts, clip(extractText(blocks), 60) || L('session.apiError'), now, replay);
       return;
@@ -525,6 +586,9 @@ class SessionTracker {
     const active = s.state === 'working' || s.state === 'waiting';
     if (rec.type === 'event_msg') {
       switch (p.type) {
+        case 'token_count':
+          this._setCodexUsage(p.rate_limits, ts);
+          return;
         case 'task_started':
           this._startTurn(s, ts);
           s.codexQuestion = false;
@@ -640,9 +704,37 @@ class SessionTracker {
     return true;
   }
 
+  // 코덱스 기록의 사용량(rate_limits)에서 5시간·1주일 창의 값을 기억한다. 창마다 더 늦은 기록의 값만 받는다
+  _setCodexUsage(limits, ts) {
+    if (!limits || typeof limits !== 'object') return;
+    for (const [name, minutes] of Object.entries(this.cfg.USAGE_WINDOWS)) {
+      const win = [limits.primary, limits.secondary].find((w) => w && typeof w === 'object' && w.window_minutes === minutes);
+      if (!win) continue;
+      const percent = Number(win.used_percent);
+      const resetsAt = Number(win.resets_at) * 1000;
+      if (win.used_percent == null || !Number.isFinite(percent) || !Number.isFinite(resetsAt)) continue;
+      const old = this.codexUsage[name];
+      if (old && old.at > ts) continue;
+      this.codexUsage[name] = { percent: Math.max(0, Math.min(100, percent)), resetsAt, at: ts };
+    }
+  }
+
+  // 코덱스 사용량 { fiveHour, weekly }. 창마다 모르거나 초기화 시각이 지났으면 null, 둘 다 없으면 null
+  codexUsageAt(now) {
+    const out = {};
+    let any = false;
+    for (const name of Object.keys(this.cfg.USAGE_WINDOWS)) {
+      const u = this.codexUsage[name];
+      out[name] = u && u.resetsAt > now ? { percent: u.percent, resetsAt: u.resetsAt } : null;
+      if (out[name]) any = true;
+    }
+    return any ? out : null;
+  }
+
   // 시간 경과에 따른 상태 정리를 한다
   tick(now) {
     for (const s of Array.from(this.sessions.values())) {
+      for (const [id, b] of s.background) if (now - b.at > this.cfg.BACKGROUND_FORGET_MS) s.background.delete(id);
       if (s.pendingEndAt != null && s.state === 'working' && now - s.pendingEndAt >= this.cfg.END_GRACE_MS) {
         this._finish(s, 'done', s.pendingEndAt, '', now, s.pendingEndReplay);
       }
@@ -718,6 +810,7 @@ class SessionTracker {
         endedAt: s.endedAt,
         durationMs: s.durationMs,
         updatedAt: s.updatedAt,
+        background: s.background.size,   // 아직 끝나지 않은 백그라운드 작업 수
       });
     }
     views.sort((a, b) => (PRIORITY[b.state] - PRIORITY[a.state]) || (b.updatedAt - a.updatedAt));

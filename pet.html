@@ -77,6 +77,15 @@
   }
   #list { width: 264px; padding: 6px; overflow: hidden; }
   .list-title { padding: 2px 6px 4px; font-size: 11px; color: var(--bubble-sub); }
+  /* 목록 머리의 5시간 사용량 (기준을 넘은 도구는 주황, 오래된 값은 흐리게) */
+  .l-usage { display: block; margin-top: 1px; cursor: pointer; }
+  .l-usage .tool { white-space: nowrap; }
+  .l-usage:hover { text-decoration: underline; }
+  .l-usage .over { color: var(--c-waiting); font-weight: 700; }
+  .l-usage .stale { opacity: 0.6; }
+  /* 백그라운드 작업을 남기고 끝난 세션: 점에 테두리, 둘째 줄은 완료 색 */
+  .row.bg .r-dot { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c-done) 30%, transparent); }
+  .row.bg .r-detail { color: var(--c-done); }
   .row { display: flex; align-items: flex-start; gap: 7px; padding: 5px 6px; border-radius: 8px; cursor: pointer; }
   .row:hover { background: var(--bubble-line); }
   .r-dot { flex: none; width: 8px; height: 8px; margin-top: 5px; border-radius: 50%; }
@@ -87,12 +96,13 @@
   /* 세션 출처 표시 (Claude / Codex). 두 쪽 세션이 함께 있을 때만 붙인다 */
   .r-src { display: inline-block; margin-right: 5px; padding: 0 4px; border-radius: 4px; font-size: 10px; font-weight: 700; line-height: 15px; vertical-align: 1px; background: var(--bubble-line); color: var(--bubble-sub); }
   .r-src.codex, .r-src.gemini { color: var(--bubble-text); }
-  /* 업데이트 말풍선 (말풍선과 목록 위에 따로 뜬다) */
-  #update {
+  /* 업데이트 말풍선과 사용량 알림 (말풍선과 목록 위에 따로 뜬다) */
+  #update, #usageNote {
     box-sizing: border-box; width: 264px; padding: 8px 12px 9px;
     background: var(--bubble-bg); color: var(--bubble-text); border: 1px solid var(--bubble-line);
     border-radius: 14px; box-shadow: 0 3px 12px rgba(0, 0, 0, 0.20);
   }
+  #usageNote { cursor: pointer; border-color: var(--c-waiting); }
   .u-title { font-size: 13px; font-weight: 600; line-height: 1.35; }
   .u-sub { margin-top: 2px; font-size: 11.5px; line-height: 1.35; color: var(--bubble-sub); }
   .u-bar { height: 5px; margin-top: 6px; border-radius: 3px; background: var(--bubble-line); overflow: hidden; }
@@ -139,6 +149,7 @@
 <body>
 <div id="stage">
   <div id="panel">
+    <div id="usageNote" class="hit" hidden><div class="u-title" id="usageTitle"></div><div class="u-sub" id="usageSub"></div></div>
     <div id="update" class="hit" hidden><div class="u-title" id="updateTitle"></div><div class="u-sub" id="updateSub"></div><div class="u-bar" id="updateBar" hidden><i id="updateFill"></i></div><div class="u-acts" id="updateActs"></div></div>
     <div id="list" class="hit" hidden></div>
     <div id="bubble" class="hit" title="클릭하면 이 세션을 Claude에서 엽니다" hidden>
@@ -176,6 +187,7 @@
   const CLOCK_MS = 1000;              // 경과 시간 갱신 주기
   const LIST_ROW_HEIGHT = 46;         // 목록 한 줄 높이 (남은 공간 계산용)
   const LIST_CHROME_HEIGHT = 36;      // 목록 제목과 여백
+  const LIST_USAGE_LINE = 15;         // 목록 머리의 사용량 줄 한 줄 높이 (도구가 많으면 두 줄이 된다)
   const PANEL_GAP_PX = 4;             // 펫과 말풍선 사이
   const EDGE_MARGIN_PX = 4;           // 말풍선과 창 끝 사이
   const TAIL_MARGIN_PX = 18;          // 말풍선 꼬리가 모서리에 붙지 않게 하는 여백
@@ -207,7 +219,11 @@
     done: [[660, 0, 0.12], [880, 0.11, 0.12], [1320, 0.22, 0.22]],
     waiting: [[880, 0, 0.09], [880, 0.16, 0.12]],
     failed: [[330, 0, 0.16], [247, 0.15, 0.26]],
+    usage: [[740, 0, 0.12], [587, 0.14, 0.18]],
   };
+  const USAGE_NOTE_MS = 20000;        // 사용량 알림이 떠 있는 시간 (누르면 바로 닫힌다)
+  const USAGE_TOOLS = { claude: 'pet.sourceClaude', codex: 'pet.sourceCodex', gemini: 'pet.sourceGemini' };
+  const USAGE_WINDOWS = { claude: ['fiveHour', 'weekly'], codex: ['fiveHour', 'weekly'], gemini: ['pro', 'flash'] };   // 도구별 창 (목록에는 이 순서로 "82%·41%")
   const EMPTY_SUMMARY = { primary: null, sessions: [], total: 0, counts: { working: 0, waiting: 0, done: 0, failed: 0 } };
   const STATE_KEYS = ['idle', 'working', 'waiting', 'done', 'failed'];
 
@@ -252,6 +268,9 @@
     updateBar: document.getElementById('updateBar'),
     updateFill: document.getElementById('updateFill'),
     updateActs: document.getElementById('updateActs'),
+    usageNote: document.getElementById('usageNote'),
+    usageTitle: document.getElementById('usageTitle'),
+    usageSub: document.getElementById('usageSub'),
   };
   const rootStyle = document.documentElement.style;
   const api = window.petApi;
@@ -893,14 +912,19 @@
     const title = document.createElement('div');
     title.className = 'list-title';
     const sessions = summary.sessions || [];
-    title.textContent = sessions.length ? T('pet.listTitle', summary.total || sessions.length) : T('pet.listEmpty');
+    const count = document.createElement('span');
+    count.textContent = sessions.length ? T('pet.listTitle', summary.total || sessions.length) : T('pet.listEmpty');
+    title.appendChild(count);
+    const usage = usageLine(now);
+    if (usage) title.appendChild(usage);
     el.list.appendChild(title);
-    const room = Math.max(1, Math.floor(((layout.panelMaxHeight || 300) - LIST_CHROME_HEIGHT) / LIST_ROW_HEIGHT));
+    const room = Math.max(1, Math.floor(((layout.panelMaxHeight || 300) - LIST_CHROME_HEIGHT - (usage ? Math.max(LIST_USAGE_LINE, usage.offsetHeight) : 0)) / LIST_ROW_HEIGHT));
     // 여러 도구(Claude, 코덱스, Gemini CLI)의 세션이 함께 있을 때만 줄마다 출처를 붙인다
     const mixed = new Set(sessions.map((v) => sourceOf(v))).size > 1;
     for (const view of sessions.slice(0, room)) {
       const row = document.createElement('div');
-      row.className = 'row';
+      const background = view.state === 'done' && Number(view.background) > 0 ? Number(view.background) : 0;
+      row.className = background ? 'row bg' : 'row';
       row.dataset.state = view.state;
       row.title = T('pet.tipBubble');
       row.addEventListener('click', (e) => {
@@ -925,7 +949,7 @@
       detail.className = 'r-detail';
       detail.textContent = view.state === 'working' ? (view.detail || labels.working)
         : view.state === 'waiting' ? joinParts([labels.waiting, view.detail])
-          : view.state === 'done' ? labels.done
+          : view.state === 'done' ? (background ? joinParts([labels.done, T('pet.background', background)]) : labels.done)
             : joinParts([labels.failed, view.detail]);
       const time = document.createElement('span');
       time.className = 'r-time';
@@ -937,6 +961,83 @@
       row.appendChild(time);
       el.list.appendChild(row);
     }
+  }
+
+  // 시각을 "15:40"으로 바꾼다
+  function clockText(ms) {
+    const d = new Date(ms);
+    return Number.isFinite(d.getTime()) ? `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : '';
+  }
+
+  // 창 이름 → 알림 기준 이름 (Gemini의 Pro·Flash는 하루 기준 하나를 함께 쓴다)
+  function thresholdKey(tool, win) {
+    return tool === 'gemini' ? 'daily' : win;
+  }
+
+  // 목록 머리에 붙일 사용량 ("Claude 82%·41% · Codex 31%·57%"). 창 이름과 초기화 시각은 마우스를 올리면 보인다. 누르면 사용량 창을 연다
+  function usageLine(now) {
+    const u = summary.usage;
+    if (!u || typeof u !== 'object') return null;
+    const box = document.createElement('span');
+    box.className = 'l-usage';
+    const tips = [];
+    for (const tool of Object.keys(USAGE_TOOLS)) {
+      const v = u[tool];
+      if (!v || typeof v !== 'object') continue;
+      const limits = (u.thresholds && u.thresholds[tool]) || {};
+      const cells = USAGE_WINDOWS[tool].map((win) => [win, v[win]]).filter(([, w]) => w && Number.isFinite(w.percent));
+      if (!cells.length) continue;
+      const part = document.createElement('span');
+      part.className = v.stale ? 'tool stale' : 'tool';
+      part.appendChild(document.createTextNode(`${T(USAGE_TOOLS[tool])} `));
+      cells.forEach(([win, w], i) => {
+        const threshold = Number(limits[thresholdKey(tool, win)]) || 0;
+        const cell = document.createElement('span');
+        if (threshold > 0 && w.percent >= threshold) cell.className = 'over';
+        cell.textContent = `${Math.round(w.percent)}%`;
+        if (i) part.appendChild(document.createTextNode('·'));
+        part.appendChild(cell);
+        const reset = Number.isFinite(w.resetsAt) ? ` (${T('pet.usageReset', resetText(w.resetsAt, now))})` : '';
+        tips.push(`${T(USAGE_TOOLS[tool])} ${T(`pet.usageWindow.${win}`)} ${Math.round(w.percent)}%${reset}`);
+      });
+      if (v.stale && Number.isFinite(v.fetchedAt)) tips.push(T('pet.usageStale', formatDuration(Math.max(0, now - v.fetchedAt))));
+      if (box.childNodes.length) box.appendChild(document.createTextNode(' · '));
+      box.appendChild(part);
+    }
+    if (!box.childNodes.length) return null;
+    box.title = tips.concat(T('pet.usageOpen')).join('\n');
+    box.addEventListener('click', (e) => { e.stopPropagation(); if (api) api.openUsage(); });
+    return box;
+  }
+
+  // 초기화 시각: 하루 안이면 "15:40", 그 뒤면 "12/5 15:40"
+  function resetText(ms, now) {
+    if (ms - now < 20 * 3600 * 1000) return clockText(ms);
+    const d = new Date(ms);
+    return `${d.getMonth() + 1}/${d.getDate()} ${clockText(ms)}`;
+  }
+
+  // 사용량이 기준을 넘었다는 알림을 잠시 띄운다
+  let usageNoteTimer = null;
+  function showUsageNote(note) {
+    const tool = Object.prototype.hasOwnProperty.call(USAGE_TOOLS, note.tool) ? note.tool : null;
+    const win = tool && USAGE_WINDOWS[tool].includes(note.window) ? note.window : null;
+    const percent = Number(note.percent);
+    if (!tool || !win || !Number.isFinite(percent)) return;
+    el.usageTitle.textContent = T('pet.usageTitle', T(USAGE_TOOLS[tool]), T(`pet.usageWindowLong.${win}`), Math.round(percent));
+    const resetsAt = Number(note.resetsAt);
+    el.usageSub.textContent = Number.isFinite(resetsAt) ? T('pet.usageReset', resetText(resetsAt, Date.now())) : '';
+    el.usageSub.hidden = !el.usageSub.textContent;
+    el.usageNote.hidden = listOpen;
+    clearTimeout(usageNoteTimer);
+    usageNoteTimer = setTimeout(hideUsageNote, USAGE_NOTE_MS);
+    positionPanel();
+  }
+  function hideUsageNote() {
+    clearTimeout(usageNoteTimer);
+    usageNoteTimer = null;
+    el.usageNote.hidden = true;
+    positionPanel();
   }
 
   // 바이트 수를 "1.2MB"로 바꾼다
@@ -1017,6 +1118,7 @@
 
   // 화면 전체를 다시 그린다
   function renderAll() {
+    if (listOpen && !el.usageNote.hidden) hideUsageNote();   // 목록 머리에 같은 값이 있으므로 알림은 닫는다
     renderBubble();
     renderBadge();
     renderList();
@@ -1133,6 +1235,7 @@
   el.bubble.addEventListener('click', () => { if (summary.primary) openSession(summary.primary.id); });
   el.bubbleMore.addEventListener('click', (e) => { e.stopPropagation(); toggleList(); });
   el.list.addEventListener('click', () => { listOpen = false; renderAll(); });
+  el.usageNote.addEventListener('click', (e) => { e.stopPropagation(); hideUsageNote(); });
 
   // ── 본체와 연결 ───────────────────────────────────────────
   if (!api) {
@@ -1165,6 +1268,7 @@
   api.onNotify((note) => {
     if (!note || typeof note !== 'object') return;
     playSound(note.kind);
+    if (note.kind === 'usage') { showUsageNote(note); playOnce('waving'); squashKick(KICK_NOTICE); return; }
     if (note.kind === 'done') { playOnce('jumping'); hopMotion(); }
     else if (note.kind === 'waiting') { playOnce('waving'); squashKick(KICK_NOTICE); }
   });

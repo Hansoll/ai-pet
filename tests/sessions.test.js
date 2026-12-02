@@ -300,3 +300,99 @@ test('승인 대기 설명은 화면 언어를 따른다 (훅이 남긴 입력�
     sessions.setLanguage('ko');
   }
 });
+
+// ── 백그라운드 작업 (레딧 피드백 2026-12-02: "완료"와 "멈췄지만 덜 끝남" 구분) ──
+
+// 백그라운드로 시작한 도구 결과 줄 (구조 값 toolUseResult가 붙는다)
+function bgResult(id, ms, toolUseResult, content) {
+  return {
+    type: 'user', timestamp: iso(ms), toolUseResult,
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: content || 'started' }] },
+  };
+}
+const notification = (toolUseId) => `<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>${toolUseId}</tool-use-id>\n<status>completed</status>\n</task-notification>`;
+
+test('백그라운드: 백그라운드 작업을 남기고 끝난 턴은 완료이면서 남은 작업 수를 알린다', () => {
+  const t = new SessionTracker();
+  feed(t, [
+    user('서버 띄우고 시험 돌려', T0),
+    assistant([tool('bg1', 'Bash', { command: 'npm run dev', run_in_background: true })], 'tool_use', T0 + 1000),
+    bgResult('bg1', T0 + 1500, { backgroundTaskId: 'b1' }),
+    assistant([tool('ag1', 'Agent', { prompt: '조사' })], 'tool_use', T0 + 2000),
+    bgResult('ag1', T0 + 2500, { isAsync: true, status: 'async_launched' }),
+    assistant([text('뒤에서 돌고 있어요')], 'end_turn', T0 + 3000),
+  ]);
+  let v = t.summary(T0 + 3000).primary;
+  assert.equal(v.state, 'done');
+  assert.equal(v.background, 2);
+  // 끝 알림은 사용자 줄(글)로 와도, 작업 중에 대기열 명령으로 붙어도 그 작업을 지운다
+  feed(t, [user(notification('bg1'), T0 + 10000)]);
+  assert.equal(t.summary(T0 + 10000).primary.background, 1);
+  feed(t, [{ type: 'attachment', timestamp: iso(T0 + 11000), attachment: { type: 'queued_command', prompt: notification('ag1') } }]);
+  v = t.summary(T0 + 11000).primary;
+  assert.equal(v.background, 0);
+  assert.equal(v.state, 'done', '끝 알림만으로 새 턴을 시작하지 않는다');
+});
+
+test('백그라운드: 구조 값이 없는 옛 기록은 결과 글로 알아보고, 보통 도구 결과는 세지 않는다', () => {
+  const t = new SessionTracker();
+  feed(t, [
+    user('해줘', T0),
+    assistant([tool('x1', 'Bash'), tool('x2', 'Read')], 'tool_use', T0 + 1000),
+    { type: 'user', timestamp: iso(T0 + 1500), message: { role: 'user', content: [
+      { type: 'tool_result', tool_use_id: 'x1', content: [{ type: 'text', text: 'Command running in background with ID: abc. Output is being written to: x' }] },
+      { type: 'tool_result', tool_use_id: 'x2', content: 'file body' },
+    ] } },
+    assistant([text('끝')], 'end_turn', T0 + 2000),
+  ]);
+  assert.equal(t.summary(T0 + 2000).primary.background, 1);
+});
+
+test('백그라운드: 끝 알림이 오지 않은 작업은 정해 둔 시간이 지나면 잊는다', () => {
+  const t = new SessionTracker({ config: { BACKGROUND_FORGET_MS: 60 * 1000, DONE_KEEP_MS: 10 * 60 * 1000 } });
+  feed(t, [
+    user('해줘', T0),
+    assistant([tool('bg1', 'Bash')], 'tool_use', T0 + 1000),
+    bgResult('bg1', T0 + 1500, { backgroundTaskId: 'b1' }),
+    assistant([text('끝')], 'end_turn', T0 + 2000),
+  ]);
+  t.tick(T0 + 30 * 1000);
+  assert.equal(t.summary(T0 + 30 * 1000).primary.background, 1);
+  t.tick(T0 + 2 * 60 * 1000);
+  assert.equal(t.summary(T0 + 2 * 60 * 1000).primary.background, 0);
+});
+
+test('백그라운드: TaskStop으로 멈춘 작업은 끝 알림 없이 지우고, 명령 출력에 같은 글이 섞여도 세지 않는다', () => {
+  const t = new SessionTracker();
+  feed(t, [
+    user('해줘', T0),
+    assistant([tool('bg1', 'Bash')], 'tool_use', T0 + 1000),
+    bgResult('bg1', T0 + 1500, { backgroundTaskId: 'b123' }),
+    assistant([tool('g1', 'Bash', { command: 'grep "running in background" log' })], 'tool_use', T0 + 2000),
+    bgResult('g1', T0 + 2500, { stdout: 'Command running in background with ID: zzz', stderr: '' }, 'Command running in background with ID: zzz'),
+    assistant([text('하나 띄움')], 'end_turn', T0 + 3000),
+  ]);
+  assert.equal(t.summary(T0 + 3000).primary.background, 1, '명령 출력을 백그라운드 작업으로 셈');
+  feed(t, [
+    user('그만', T0 + 5000),
+    assistant([tool('s1', 'TaskStop', { task_id: 'b123' })], 'tool_use', T0 + 6000),
+    toolResult('s1', T0 + 6500),
+    assistant([text('멈췄어요')], 'end_turn', T0 + 7000),
+  ]);
+  assert.equal(t.summary(T0 + 7000).primary.background, 0);
+});
+
+test('백그라운드: 앞에서 끝난 에이전트는 세지 않고, 백그라운드 에이전트는 보고(agent-message)가 오면 지운다', () => {
+  const t = new SessionTracker();
+  feed(t, [
+    user('조사해줘', T0),
+    assistant([tool('fg', 'Agent')], 'tool_use', T0 + 1000),
+    bgResult('fg', T0 + 1500, { status: 'completed', agentId: 'afg1' }),
+    assistant([tool('bg', 'Agent')], 'tool_use', T0 + 2000),
+    bgResult('bg', T0 + 2500, { isAsync: true, status: 'async_launched', agentId: 'abg2' }),
+    assistant([text('하나는 뒤에서')], 'end_turn', T0 + 3000),
+  ]);
+  assert.equal(t.summary(T0 + 3000).primary.background, 1);
+  feed(t, [{ type: 'attachment', timestamp: iso(T0 + 9000), attachment: { type: 'queued_command', prompt: '<agent-message from="abg2">\n보고</agent-message>' } }]);
+  assert.equal(t.summary(T0 + 9000).primary.background, 0);
+});

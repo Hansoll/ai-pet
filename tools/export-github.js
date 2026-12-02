@@ -19,7 +19,7 @@ const ARGS = process.argv.slice(2);
 const DEFAULT_OUT = path.join(os.homedir(), 'claude-pet-github');
 const FILES = [                                  // 그대로 복사하는 파일
   'main.js', 'preload.js', 'config.js', 'pets.js', 'pet3d.js', 'sessions.js', 'watcher.js', 'claude-app.js',
-  'autostart.js', 'hook-event.js', 'install-hooks.js', 'i18n.js', 'zip.js', 'pet-import.js', 'updater.js', 'launch.js',
+  'autostart.js', 'hook-event.js', 'install-hooks.js', 'i18n.js', 'zip.js', 'pet-import.js', 'updater.js', 'usage.js', 'usage.html', 'launch.js',
   'pet.html', 'settings.html', 'welcome.html', 'package.json', 'LICENSE', '펫 실행.bat', '펫 실행.command',
   'assets/tray.png', 'tools/package.js', 'tools/export-github.js',
 ];
