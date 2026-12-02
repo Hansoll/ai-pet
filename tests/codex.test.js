@@ -185,3 +185,16 @@ test('applyCodex: token_count의 5시간·1주일 창 사용량을 기억하고,
   assert.equal(tracker.codexUsageAt(resets * 1000 + 1).weekly.percent, 3);
   assert.equal(tracker.codexUsageAt((resets + 86400) * 1000 + 1), null, '둘 다 지나면 null');
 });
+
+test('applyCodex: 완료 요약에 마지막 답의 마지막 줄을 싣는다 (답 줄 또는 task_complete의 last_agent_message)', () => {
+  const tracker = new SessionTracker();
+  const now = Date.now();
+  const at = (d) => new Date(now + d).toISOString();
+  tracker.applyCodex(KEY, { timestamp: at(-3000), type: 'event_msg', payload: { type: 'task_started' } }, { now });
+  tracker.applyCodex(KEY, { timestamp: at(-2000), type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '고쳤습니다.\n시험은 돌리지 않았어요.' }] } }, { now });
+  tracker.applyCodex(KEY, { timestamp: at(-1000), type: 'event_msg', payload: { type: 'task_complete' } }, { now });
+  assert.equal(tracker.summary(now).primary.last, '시험은 돌리지 않았어요.');
+  tracker.applyCodex(KEY, { timestamp: at(0), type: 'event_msg', payload: { type: 'task_started' } }, { now });
+  tracker.applyCodex(KEY, { timestamp: at(500), type: 'event_msg', payload: { type: 'task_complete', last_agent_message: '끝났습니다.' } }, { now: now + 500 });
+  assert.equal(tracker.summary(now + 500).primary.last, '끝났습니다.');
+});

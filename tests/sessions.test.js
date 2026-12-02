@@ -396,3 +396,48 @@ test('백그라운드: 앞에서 끝난 에이전트는 세지 않고, 백그라
   feed(t, [{ type: 'attachment', timestamp: iso(T0 + 9000), attachment: { type: 'queued_command', prompt: '<agent-message from="abg2">\n보고</agent-message>' } }]);
   assert.equal(t.summary(T0 + 9000).primary.background, 0);
 });
+
+test('마지막 줄: 답의 마지막 줄을 꺼내고, 코드 블록·표 구분선·꾸밈 기호는 뺀다', () => {
+  const { lastLine } = require('../sessions.js');
+  assert.equal(lastLine('고쳤습니다.\n\n**완료: 시험까지 확인했습니다.**\n\n'), '완료: 시험까지 확인했습니다.');
+  assert.equal(lastLine('명령입니다.\n\n```powershell\nnode launch.js\n```'), '명령입니다.');
+  assert.equal(lastLine('| a | b |\n|---|---|\n- 다음: [README](README.md) 확인 `node`'), '다음: README 확인 node');
+  assert.equal(lastLine('## 정리\n> 공개할까요?'), '공개할까요?');
+  assert.equal(lastLine('   \n\n'), '');
+  assert.equal(lastLine(null), '');
+  const long = lastLine('가'.repeat(400));
+  assert.equal(long.length, 160);
+  assert.ok(long.endsWith('…'));
+});
+
+test('마지막 줄: 완료 요약에 이번 턴의 마지막 답 줄을 싣고, 작업 중이거나 새 턴이면 비운다', () => {
+  const t = new SessionTracker();
+  feed(t, [
+    user('고쳐줘', T0),
+    assistant([text('먼저 파일을 봅니다.'), tool('t1', 'Read', { file_path: 'a.js' })], 'tool_use', T0 + 1000),
+  ]);
+  assert.equal(t.summary(T0 + 1000).primary.last, '', '작업 중에는 싣지 않는다');
+  feed(t, [toolResult('t1', T0 + 2000), assistant([text('고쳤습니다.\n\n직접 확인해 보시겠어요?')], 'end_turn', T0 + 3000)]);
+  let s = t.summary(T0 + 3000);
+  assert.equal(s.primary.state, 'done');
+  assert.equal(s.primary.last, '직접 확인해 보시겠어요?');
+  assert.equal(s.sessions[0].last, '직접 확인해 보시겠어요?');
+  feed(t, [user('다음 것', T0 + 10000)]);
+  s = t.summary(T0 + 10000);
+  assert.equal(s.primary.state, 'working');
+  assert.equal(s.primary.last, '');
+});
+
+test('마지막 줄: Stop 훅이 본문 기록보다 먼저 와도 뒤에 온 본문 줄을 싣고, 이전 턴의 글은 쓰지 않는다', () => {
+  const t = new SessionTracker();
+  feed(t, [user('첫 요청', T0), assistant([text('첫 답')], 'end_turn', T0 + 1000)]);
+  feed(t, [user('둘째 요청', T0 + 5000), assistant([think], 'end_turn', T0 + 6000)]);
+  t.applyHook({ ts: T0 + 6500, event: 'Stop', session_id: SID }, { now: T0 + 6500 });
+  let s = t.summary(T0 + 6500);
+  assert.equal(s.primary.state, 'done');
+  assert.equal(s.primary.last, '', '첫 턴의 답을 둘째 턴 것으로 보이지 않는다');
+  feed(t, [assistant([text('둘째 답입니다.\n공개할까요?')], 'end_turn', T0 + 6200)]);
+  s = t.summary(T0 + 7000);
+  assert.equal(s.primary.state, 'done');
+  assert.equal(s.primary.last, '공개할까요?');
+});

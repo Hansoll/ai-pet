@@ -134,6 +134,8 @@ let lastCursor = null;
 let lastCursorMoveAt = 0;
 let lastLookJson = '';
 let lastLookTickAt = 0;
+let mouseIgnored = true;                    // 펫 창이 지금 마우스를 뒤로 통과시키는지 (setIgnoreMouseEvents)
+let lastHoverJson = '';
 let lastOpenAt = 0;
 const failed3d = new Set();                 // 이번 실행에서 그리기에 실패한 3D 펫 (다시 고르지 않는다)
 let gpuEnabled = false;                     // 이번 실행에서 GPU 가속을 켰는지 (시작할 때 고른 펫이 3D일 때만 켠다. 맥은 항상 켠다)
@@ -1076,6 +1078,28 @@ function lookTick() {
   if (is3d) { sendLook({ active: true, index: null, dx: Math.round(dx), dy: Math.round(dy) }); return; }
   const near = Math.hypot(dx, dy) < p.h * LOOK_DEAD_ZONE;
   sendLook({ active: true, index: near ? null : petSpec.directionIndex(dx, dy) });
+}
+
+// 마우스를 통과시키는 중에 커서가 펫 창 안에 들어오면 창 안 좌표를 화면에 보낸다.
+// 화면은 원래 통과 중에도 전달받는 mousemove로 펫 위인지 판단하는데, 배율이 다른 보조 모니터(150%)에서는
+// 그 판단이 맞지 않아 펫을 눌러도 아무 반응이 없었다(2026-12-02 확인). 본체가 커서를 직접 보고 알려 준다
+function hoverTick() {
+  if (!win || win.isDestroyed() || !mouseIgnored || drag || petHidden) { lastHoverJson = ''; return; }
+  let cursor;
+  let bounds;
+  try {
+    cursor = screen.getCursorScreenPoint();
+    bounds = win.getBounds();
+  } catch (e) {
+    return;
+  }
+  const x = cursor.x - bounds.x;
+  const y = cursor.y - bounds.y;
+  if (x < 0 || y < 0 || x >= bounds.width || y >= bounds.height) { lastHoverJson = ''; return; }
+  const json = JSON.stringify({ x, y });
+  if (json === lastHoverJson) return;
+  lastHoverJson = json;
+  send('pet:hover', { x, y });
 }
 
 // 바라보기 정보가 바뀌었을 때만 보낸다
@@ -2164,10 +2188,10 @@ function demoSteps() {
   const titleA = en ? 'Build the desktop pet' : 'AI 펫 만들기';
   const working = view('a', 'working', titleA, tr('tool.edit', 'pet.html'));
   const waiting = view('a', 'waiting', titleA, tr('session.approval', tr('tool.run', 'npm test')));
-  const done = view('a', 'done', titleA, '', { endedAt: now, durationMs: 185000 });
+  const done = view('a', 'done', titleA, '', { endedAt: now, durationMs: 185000, last: en ? 'Done and checked: tests pass and the preview looks right.' : '완료: 시험과 미리보기까지 확인했습니다.' });
   const failed = view('a', 'failed', titleA, tr('error.rate_limit'), { endedAt: now });
   const other = view('gemini:b', 'working', en ? 'Weekly review draft' : '주간 리뷰 초안', tr('tool.read', 'weekly.pptx'), { source: 'gemini' });
-  const third = view('codex:c', 'done', en ? 'Spec review' : '기획서 검토', '', { endedAt: now, durationMs: 64000, source: 'codex' });
+  const third = view('codex:c', 'done', en ? 'Spec review' : '기획서 검토', '', { endedAt: now, durationMs: 64000, source: 'codex', last: en ? 'I fixed the typos. Want to check it yourself?' : '오탈자를 고쳤습니다. 직접 확인해 보시겠어요?' });
   // 백그라운드 작업을 남기고 끝난 세션과, 5시간 사용량 (Claude는 기준을 넘음)
   const bgDone = view('d', 'done', en ? 'Package the release' : '배포 묶음 만들기', '', { endedAt: now, durationMs: 241000, background: 1 });
   const sample = usageSample().tools;
@@ -2409,6 +2433,8 @@ function registerIpc() {
     try {
       if (flag) win.setIgnoreMouseEvents(true, { forward: true });
       else win.setIgnoreMouseEvents(false);
+      mouseIgnored = !!flag;
+      lastHoverJson = '';
     } catch (e) {
       log(`마우스 통과 설정 실패: ${e.message}`);
     }
@@ -2509,7 +2535,7 @@ function start() {
       }
     }, SETTINGS_ARG ? OPEN_ARG_DELAY_MS * 2 : OPEN_ARG_DELAY_MS);
   }
-  timers.push(setInterval(lookTick, Math.min(config.CURSOR_POLL_MS, config.CURSOR_POLL_3D_MS)));
+  timers.push(setInterval(() => { lookTick(); hoverTick(); }, Math.min(config.CURSOR_POLL_MS, config.CURSOR_POLL_3D_MS)));
   timers.push(setInterval(() => {
     if (win && !win.isDestroyed()) {
       try { win.setAlwaysOnTop(true, 'screen-saver'); } catch (e) { log(`항상 위 재설정 실패: ${e.message}`); }

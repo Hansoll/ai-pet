@@ -63,6 +63,8 @@
   .b-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .b-more { flex: none; margin-left: auto; padding: 0 6px; border-radius: 9px; font-size: 11px; font-weight: 600; background: var(--bubble-line); color: var(--bubble-sub); }
   .b-more:hover { color: var(--bubble-text); }
+  /* 완료 때 어시스턴트가 마지막에 쓴 줄 (한 줄, 넘치면 …. 마우스를 올리면 전체) */
+  .b-last { margin-top: 3px; padding-left: 7px; border-left: 2px solid var(--c-done); font-size: 12px; line-height: 1.4; color: var(--bubble-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .b-sub { margin-top: 2px; font-size: 11.5px; line-height: 1.35; color: var(--bubble-sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   [data-state="working"] .b-dot, .row[data-state="working"] .r-dot { background: var(--c-working); }
   [data-state="waiting"] .b-dot, .row[data-state="waiting"] .r-dot { background: var(--c-waiting); }
@@ -154,6 +156,7 @@
     <div id="list" class="hit" hidden></div>
     <div id="bubble" class="hit" title="클릭하면 이 세션을 Claude에서 엽니다" hidden>
       <div class="b-main"><span class="b-dot"></span><span class="b-text" id="bubbleText"></span><span class="b-more" id="bubbleMore" title="세션 목록 보기" hidden></span></div>
+      <div class="b-last" id="bubbleLast" hidden></div>
       <div class="b-sub" id="bubbleSub"></div>
     </div>
   </div>
@@ -259,6 +262,7 @@
     bubbleText: document.getElementById('bubbleText'),
     bubbleDot: document.querySelector('#bubble .b-dot'),
     bubbleSub: document.getElementById('bubbleSub'),
+    bubbleLast: document.getElementById('bubbleLast'),
     bubbleMore: document.getElementById('bubbleMore'),
     list: document.getElementById('list'),
     canvas: document.getElementById('pet3d'),
@@ -879,6 +883,11 @@
       el.bubbleText.textContent = labels.failed;
       el.bubbleSub.textContent = joinParts([p.detail, p.title]);
     }
+    // 완료면 어시스턴트가 마지막에 쓴 줄을 보여 준다 ("다 됐다"는데 사실은 확인을 넘긴 경우를 알아보게)
+    const last = p.state === 'done' && typeof p.last === 'string' ? p.last : '';
+    el.bubbleLast.hidden = !last;
+    el.bubbleLast.textContent = last;
+    el.bubbleLast.title = last;
     // Claude가 아닌 도구(코덱스, Gemini CLI)의 세션이면 어느 쪽인지 앞에 적는다
     const source = sourceOf(p);
     if (source !== 'claude') el.bubbleSub.textContent = joinParts([T(SOURCE_LABELS[source]), el.bubbleSub.textContent]);
@@ -949,7 +958,7 @@
       detail.className = 'r-detail';
       detail.textContent = view.state === 'working' ? (view.detail || labels.working)
         : view.state === 'waiting' ? joinParts([labels.waiting, view.detail])
-          : view.state === 'done' ? (background ? joinParts([labels.done, T('pet.background', background)]) : labels.done)
+          : view.state === 'done' ? joinParts([labels.done, background ? T('pet.background', background) : '', typeof view.last === 'string' ? view.last : ''])
             : joinParts([labels.failed, view.detail]);
       const time = document.createElement('span');
       time.className = 'r-time';
@@ -1271,6 +1280,11 @@
     if (note.kind === 'usage') { showUsageNote(note); playOnce('waving'); squashKick(KICK_NOTICE); return; }
     if (note.kind === 'done') { playOnce('jumping'); hopMotion(); }
     else if (note.kind === 'waiting') { playOnce('waving'); squashKick(KICK_NOTICE); }
+  });
+  // 마우스를 통과시키는 중에 본체가 알려 준 커서 위치 (배율이 다른 모니터에서도 펫 위인지 맞게 판단하려고)
+  api.onHover((p) => {
+    if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y)) return;
+    updateMouseIgnore(p.x, p.y);
   });
   api.onLook((next) => {
     if (!next || typeof next !== 'object') return;

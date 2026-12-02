@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('petApi', {
   onState: listen('pet:state'),
   onNotify: listen('pet:notify'),
   onLook: listen('pet:look'),
+  onHover: listen('pet:hover'),
   onDragMove: listen('pet:drag-move'),
   onColor: listen('pet:color'),
   onToggleList: listen('pet:toggle-list'),

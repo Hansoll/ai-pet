@@ -212,3 +212,14 @@ test('설정: GEMINI_CLI_HOME이 있으면 그 아래 .gemini를 쓰고, 없으�
   ]);
   assert.equal(run({})[0], path.join(os.homedir(), '.gemini'));
 });
+
+test('applyGemini: 완료 요약에 마지막 답의 마지막 줄을 싣는다', () => {
+  const tracker = new SessionTracker();
+  const now = Date.now();
+  tracker.applyGemini(KEY, { id: 'm1', timestamp: at(now, -5000), type: 'user', content: '고쳐 줘' }, { now });
+  tracker.applyGemini(KEY, { id: 'm2', timestamp: at(now, -4000), type: 'gemini', content: [{ text: '고쳤습니다.\n\n배포할까요?' }] }, { now });
+  tracker.applyHook({ ts: now - 3000, event: 'AfterAgent', session_id: ID, source: 'gemini' }, { now });
+  const view = tracker.summary(now).primary;
+  assert.equal(view.state, 'done');
+  assert.equal(view.last, '배포할까요?');
+});

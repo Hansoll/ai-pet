@@ -198,6 +198,24 @@ function extractText(content) {
   return content.filter((b) => b && b.type === 'text' && typeof b.text === 'string').map((b) => b.text).join('\n');
 }
 
+// 답의 마지막 줄 하나를 뽑는다 (완료 말풍선에 보여 줄 것). 빈 줄, 코드 블록 안, 표 구분선은 건너뛰고 마크다운 꾸밈은 지운다
+const LAST_LINE_MAX = 160;
+function lastLine(text) {
+  if (typeof text !== 'string' || !text) return '';
+  let inCode = false;
+  let last = '';
+  for (const raw of text.split(/\r?\n/)) {
+    if (/^\s*(```|~~~)/.test(raw)) { inCode = !inCode; continue; }
+    if (inCode) continue;
+    const l = raw.trim();
+    if (!l || /^\|?[\s:|-]+\|?$/.test(l) || /^([-*_])\1{2,}$/.test(l)) continue;
+    last = l;
+  }
+  const plain = last.replace(/^#{1,6}\s+/, '').replace(/^>\s*/, '').replace(/^([-*+]|\d+[.)])\s+/, '')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\*\*|__|`/g, '');
+  return clip(plain, LAST_LINE_MAX);
+}
+
 // 기록의 시각을 밀리초로 바꾼다. 없거나 잘못되면 대체값
 function timeOf(rec, fallback) {
   if (rec && typeof rec.timestamp === 'string') {
@@ -242,6 +260,7 @@ class SessionTracker {
         pendingTools: new Map(),
         background: new Map(),   // 아직 끝나지 않은 백그라운드 작업: 시작한 도구 호출 ID → { at: 시작 시각, taskId }. 턴이 바뀌어도 남는다
         codexQuestion: false,    // 코덱스: 이번 턴의 마지막 답에 사용자에게 묻는 질문이 있는지
+        lastText: '',            // 이번 턴에 어시스턴트가 마지막으로 쓴 글 (완료 때 마지막 줄을 보여 준다)
         pendingEndAt: null,
         pendingEndReplay: false,
         waiting: null,
@@ -281,11 +300,19 @@ class SessionTracker {
     s.durationMs = null;
     s.acknowledged = false;
     s.detail = L('session.thinking');
+    s.lastText = '';
     s.pendingTools.clear();
     s.pendingEndAt = null;
     s.waiting = null;
     s.updatedAt = ts;
     s.lastActivityAt = ts;
+  }
+
+  // 이번 턴의 어시스턴트 글을 기억한다. 완료 신호(훅)가 본문 기록보다 먼저 와도 받도록 완료 여부는 보지 않고, 이전 턴의 글만 거른다
+  _rememberText(s, ts, text) {
+    if (typeof text !== 'string' || !text.trim()) return;
+    if (s.turnStartedAt != null && ts < s.turnStartedAt) return;
+    s.lastText = text;
   }
 
   // 활동이 보이면 작업 중으로 되돌린다
@@ -467,6 +494,7 @@ class SessionTracker {
     for (const b of blocks) {
       if (b && b.type === 'tool_use' && STOP_TOOLS[b.name] && b.input) this._stopBackground(s, b.input[STOP_TOOLS[b.name]]);
     }
+    if (rec.isApiErrorMessage !== true) this._rememberText(s, ts, extractText(blocks));
     if (this._isStale(s, ts)) return;
     if (rec.isApiErrorMessage === true) {
       this._finish(s, 'failed', ts, clip(extractText(blocks), 60) || L('session.apiError'), now, replay);
@@ -594,6 +622,7 @@ class SessionTracker {
           s.codexQuestion = false;
           return;
         case 'task_complete':
+          if (typeof p.last_agent_message === 'string') this._rememberText(s, ts, p.last_agent_message);
           if (this._isStale(s, ts) || !active) return;
           if (s.codexQuestion) {
             // 답에 질문이 남아 있으면 끝난 것이 아니라 사용자의 답을 기다리는 것이다
@@ -628,6 +657,7 @@ class SessionTracker {
           return;
       }
     }
+    if (rec.type === 'response_item' && p.type === 'message' && p.role === 'assistant') this._rememberText(s, ts, codexItemText(p));
     if (rec.type !== 'response_item' || !active || this._isStale(s, ts)) return;
     const kind = String(p.type || '');
     if (kind.endsWith('_call')) {
@@ -681,7 +711,9 @@ class SessionTracker {
           this._resume(s, ts, describeGeminiTool(last.name, last.args));
           return;
         }
-        const hasText = geminiText(rec.content).trim().length > 0;
+        const text = geminiText(rec.content);
+        const hasText = text.trim().length > 0;
+        this._rememberText(s, ts, text);
         this._resume(s, ts, hasText ? L('session.answering') : L('session.thinking'));
         // 도구 호출 없는 답이 마지막이면 턴이 끝난 것이다 (훅이 없을 때를 위해 잠시 기다렸다 완료로 본다)
         if (hasText && s.state === 'working') { s.pendingEndAt = ts; s.pendingEndReplay = replay; }
@@ -811,6 +843,7 @@ class SessionTracker {
         durationMs: s.durationMs,
         updatedAt: s.updatedAt,
         background: s.background.size,   // 아직 끝나지 않은 백그라운드 작업 수
+        last: state === 'done' ? lastLine(s.lastText) : '',   // 완료 때 어시스턴트가 마지막에 쓴 줄
       });
     }
     views.sort((a, b) => (PRIORITY[b.state] - PRIORITY[a.state]) || (b.updatedAt - a.updatedAt));
@@ -841,4 +874,4 @@ function summaryLine(summary, labels, appName) {
   return full.length > TOOLTIP_MAX_CHARS ? `${full.slice(0, TOOLTIP_MAX_CHARS - 1)}…` : full;
 }
 
-module.exports = { SessionTracker, describeTool, describeCodexTool, describeGeminiTool, summaryLine, setLanguage, clip, baseName, PRIORITY, WAIT_TOOLS, DEFAULTS };
+module.exports = { SessionTracker, lastLine, describeTool, describeCodexTool, describeGeminiTool, summaryLine, setLanguage, clip, baseName, PRIORITY, WAIT_TOOLS, DEFAULTS };

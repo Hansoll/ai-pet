@@ -92,6 +92,8 @@ The first run window shows the **History**, **Open**, and **Hooks** status for e
 
 When several sessions run at once, the pet and bubble show the most urgent one, in this order: needs your input → error → done → working.
 
+When a turn is done, the bubble and the session list also show the last line of the final reply (hover to see all of it). That way you can tell "done and checked" from "done, but please check it yourself" without opening the session.
+
 ### Customize
 
 | | |
