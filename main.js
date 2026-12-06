@@ -78,6 +78,7 @@ const DRAG_MAX_MS = 2 * 60 * 1000;          // 드래그 종료 신호를 못 �
 const CURSOR_MOVE_THRESHOLD = 2;            // 이만큼 움직여야 커서가 움직였다고 본다
 const LOOK_DEAD_ZONE = 0.45;                // 커서가 펫 위에 있으면 정면을 본다 (펫 높이 대비 비율)
 const LOOK_TICK_SLACK_MS = 5;               // 커서 확인 주기 판정 여유
+const REFIT_RESTORE_MS = 50;                // 배율이 바뀐 창의 안쪽 크기를 다시 맞춘 뒤 원래 크기로 되돌리기까지
 const DEFAULT_STATE = {
   language: '',                             // 'ko' | 'en'. 비어 있으면 처음 실행할 때 컴퓨터 언어로 정해 저장한다
   welcomed: false,                          // 처음 실행 창을 보았는지
@@ -136,6 +137,7 @@ let lastLookJson = '';
 let lastLookTickAt = 0;
 let mouseIgnored = true;                    // 펫 창이 지금 마우스를 뒤로 통과시키는지 (setIgnoreMouseEvents)
 let lastHoverJson = '';
+let windowScale = null;                     // 펫 창이 마지막으로 놓인 모니터의 배율 (바뀌면 창 안쪽 크기를 다시 맞춘다)
 let lastOpenAt = 0;
 const failed3d = new Set();                 // 이번 실행에서 그리기에 실패한 3D 펫 (다시 고르지 않는다)
 let gpuEnabled = false;                     // 이번 실행에서 GPU 가속을 켰는지 (시작할 때 고른 펫이 3D일 때만 켠다. 맥은 항상 켠다)
@@ -377,7 +379,8 @@ function applyBounds() {
   if (!win || win.isDestroyed()) return;
   const size = windowSize();
   const p = petSize();
-  const area = screen.getDisplayNearestPoint({ x: state.anchor.x, y: Math.round(state.anchor.y - p.h / 2) }).workArea;
+  const display = screen.getDisplayNearestPoint({ x: state.anchor.x, y: Math.round(state.anchor.y - p.h / 2) });
+  const area = display.workArea;
   // 펫 위쪽이 좁으면(화면 맨 위 근처) 말풍선을 펫 아래에 둔다
   const spaceAbove = state.anchor.y - p.h - area.y;
   const spaceBelow = area.y + area.height - state.anchor.y;
@@ -392,6 +395,10 @@ function applyBounds() {
   };
   try {
     win.setBounds(bounds);
+    if (display.scaleFactor !== windowScale) {
+      refitWindowContent(bounds, windowScale, display.scaleFactor);
+      windowScale = display.scaleFactor;
+    }
   } catch (e) {
     log(`창 위치 지정 실패 (${JSON.stringify(bounds)}): ${e.message}`);
     return;
@@ -403,6 +410,20 @@ function applyBounds() {
     below,
     panelMaxHeight: Math.max(60, Math.min(config.PANEL_SPACE, below ? spaceBelow : spaceAbove) - PANEL_GAP),
   });
+}
+
+// 배율이 다른 모니터로 옮긴 뒤 창 안쪽(화면을 그리고 마우스를 받는 자식 창)의 크기를 새 배율에 다시 맞춘다.
+// 크기 조절을 막은 창(resizable: false)은 윈도우에서 100% 모니터에서 150% 모니터로 옮겨도 안쪽 창이 예전 픽셀 크기
+// (300×580)로 남아, 바깥 창(450×870)의 오른쪽·아래쪽에서는 마우스를 전혀 받지 못했다. 그 자리의 펫은 눌러도 끌어도
+// 반응이 없었다(2026-12-06 확인). 잠깐 크기 조절을 허용하고 크기를 바꿨다 되돌려 안쪽 창을 다시 배치하게 한다
+function refitWindowContent(bounds, fromScale, toScale) {
+  if (process.platform !== 'win32') return;
+  win.setResizable(true);
+  win.setBounds(Object.assign({}, bounds, { width: bounds.width + 1 }));
+  win.setResizable(false);
+  // 같은 순간에 되돌리면 늘린 크기가 남는다. 창이 새 크기를 처리한 뒤 원래 위치·크기로 다시 놓는다
+  setTimeout(() => { if (win && !win.isDestroyed()) applyBounds(); }, REFIT_RESTORE_MS);
+  if (fromScale !== null) log(`펫 창 배율 바뀜: ${fromScale} → ${toScale}, 창 안쪽 크기를 다시 맞춤`);
 }
 
 // 펫 꾸미기 창에 보낼 크기 정보
