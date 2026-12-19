@@ -39,7 +39,7 @@ GitHub 설명은 언어마다 `github/README.<언어>.md`에 있습니다. 영�
 
 **새 언어 추가**: `github/README.<언어>.md`와 `github/images/<언어>/`를 만들면 단추가 자동으로 생깁니다. 단추 이름은 `tools/export-github.js`의 `LANGUAGE_NAMES`에서 고릅니다. 내보낼 때 깨진 그림이나 링크가 있으면 멈춥니다. 펫 화면 자체에 언어를 더하려면 `i18n.js`에 그 언어 표를 넣고 `config.js`의 `LANGUAGES`에 더합니다 (배포 zip의 Chromium 언어 파일도 따라서 들어갑니다).
 
-**맥 버전**: 1.1.1부터 맥 zip을 같은 Release에 함께 올립니다. 윈도우 zip은 윈도우 PC에서, 맥 zip은 어느 쪽에서든 `node tools/package.js --platform=mac`으로 만듭니다. 한 Release에는 윈도우 zip, 맥 zip 2개, app.zip, `SHA256SUMS.txt`가 모두 있어야 합니다(윈도우 zip이 빠지면 설명의 받기 링크가 깨집니다).
+**맥 버전**: 1.1.1부터 맥 zip을 같은 Release에 함께 올립니다. 1.2.3부터는 윈도우 zip과 맥 zip을 어느 쪽에서든 `node tools/package.js --platform=win,mac`으로 만듭니다(윈도우 PC가 아니면 윈도우용 Electron 공식 파일을 받아 SHA-256을 확인하고 씁니다). 한 Release에는 윈도우 zip, 맥 zip 2개, app.zip, `SHA256SUMS.txt`가 모두 있어야 합니다(윈도우 zip이 빠지면 설명의 받기 링크가 깨집니다).
 
 ### 처음 실행하면
 

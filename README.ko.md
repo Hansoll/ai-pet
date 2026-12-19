@@ -146,7 +146,7 @@ Apple 칩 맥(macOS 26)에서 확인했습니다. Intel용은 Rosetta로 띄워 
 node launch.js            # 실행 (맥에서는 "펫 실행.command"를 두 번 눌러도 됨)
 node launch.js --demo     # 가짜 세션으로 미리보기
 node --test               # 시험
-node tools/package.js --platform=win      # 윈도우 zip과 업데이트용 zip 만들기 (~/.claude-pet/dist)
+node tools/package.js --platform=win      # 윈도우 zip과 업데이트용 zip 만들기 (~/.claude-pet/dist, 윈도우가 아니면 윈도우용 Electron 공식 파일을 한 번 받음)
 node tools/package.js --platform=mac      # 맥 zip 만들기 (맥용 Electron 공식 파일을 한 번 받음)
 ```
 

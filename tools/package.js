@@ -7,6 +7,8 @@
 // Release에는 세 종류를 모두 올린다. app.zip이나 SHA256SUMS.txt가 없으면 펫은 받기 페이지만 연다.
 // 보안: 넣는 파일은 아래 APP_FILES 목록에 있는 것만 넣는다 (개인 설정, 로그, 시안, 시험 파일이 들어가지 않는다).
 // 맥용 Electron은 공식 배포처(GitHub electron/electron 릴리스)에서 한 번 받아 두고, 같은 곳의 SHA256 목록과 맞는지 확인한다.
+// 윈도우용 Electron은 윈도우 PC에서는 런타임 폴더의 것을 쓰고, 다른 OS에서는 같은 공식 배포처의 윈도우판을 받아 쓴다.
+// 프로그램 폴더 안에 설치 폴더용 안내문(install-readme/win.txt, mac.txt)을 함께 넣는다. 펫이 시작할 때 바깥 README.txt를 이것으로 맞춘다.
 'use strict';
 
 const fs = require('fs');
@@ -33,6 +35,7 @@ const CHROMIUM_LOCALE_NAMES = { en: ['en-US'], zh: ['zh-CN', 'zh-TW'], pt: ['pt-
 const KEEP_LOCALES = new Set(['en-US'].concat(...config.LANGUAGES.map((code) => CHROMIUM_LOCALE_NAMES[code] || [code])));
 const MAC_ARCHS = ['arm64', 'x64'];
 const MAC_COMMAND = 'AI Pet.command';
+const INSTALL_README_DIR = 'install-readme';   // 프로그램 폴더 안의 설치 폴더용 안내문 (updater.js의 INSTALL_README_DIR과 같아야 한다)
 const RELEASE_BASE = `https://github.com/electron/electron/releases/download/v${config.ELECTRON_VERSION}`;
 const CACHE_DIR = path.join(config.DATA_DIR, 'build-cache');
 const DEFAULT_OUT = path.join(config.DATA_DIR, 'dist');
@@ -82,6 +85,8 @@ function appEntries() {
   // 배포판 표시: 이 파일이 있어야 펫이 스스로 업데이트한다 (개발용 폴더에는 없다). electron은 이 판이 요구하는 Electron 버전
   const release = { channel: 'zip', version: own.version, electron: config.ELECTRON_VERSION };
   entries.push({ rel: config.RELEASE_INFO_FILE, data: Buffer.from(JSON.stringify(release, null, 2) + '\n') });
+  // 설치 폴더의 README.txt 원본. 앱 안 업데이트는 프로그램 폴더만 바꾸므로, 펫이 시작할 때 이것으로 바깥 안내문을 맞춘다 (updater.refreshInstallReadme)
+  for (const platform of ['win', 'mac']) entries.push({ rel: `${INSTALL_README_DIR}/${platform}.txt`, data: Buffer.from(readme(platform), 'utf8') });
   return { entries, version: own.version };
 }
 
@@ -216,9 +221,9 @@ function download(url, redirects) {
   });
 }
 
-// 맥용 Electron zip을 받아 두고(이미 있으면 그대로 쓰고) 공식 SHA256 목록과 맞는지 확인한다
-async function macElectron(arch) {
-  const name = `electron-v${config.ELECTRON_VERSION}-darwin-${arch}.zip`;
+// 공식 Electron zip을 받아 두고(이미 있으면 그대로 쓰고) 공식 SHA256 목록과 맞는지 확인한다. target: darwin-arm64, darwin-x64, win32-x64
+async function officialElectron(target) {
+  const name = `electron-v${config.ELECTRON_VERSION}-${target}.zip`;
   const file = path.join(CACHE_DIR, name);
   fs.mkdirSync(CACHE_DIR, { recursive: true });
   const sumsFile = path.join(CACHE_DIR, `SHASUMS256-${config.ELECTRON_VERSION}.txt`);
@@ -241,21 +246,35 @@ async function macElectron(arch) {
   return buffer;
 }
 
-// 윈도우 묶음: 이 PC의 Electron(런타임 폴더)을 그대로 쓰고 실행 파일 이름만 바꾼다
-function buildWindows(app, outDir) {
+// 윈도우용 Electron 파일을 넣을지: 배포판에 필요 없는 파일과 지원하지 않는 언어 파일은 뺀다
+function keepWindowsFile(rel) {
+  if (WIN_SKIP.has(rel)) return false;
+  const locale = /^locales\/(.+)\.pak$/.exec(rel);
+  return !(locale && !KEEP_LOCALES.has(locale[1]));
+}
+
+// 윈도우 묶음: Electron 실행 파일 이름만 바꾼다. 윈도우 PC에서는 런타임 폴더의 Electron, 다른 OS에서는 공식 윈도우판 zip을 쓴다
+async function buildWindows(app, outDir) {
   const electronDir = path.join(config.RUNTIME_DIR, 'node_modules', 'electron', 'dist');
   const versionFile = path.join(electronDir, 'version');
-  if (!fs.existsSync(path.join(electronDir, 'electron.exe'))) fail(`윈도우용 Electron이 없음 (${electronDir}). 먼저 "node launch.js"로 한 번 실행해 설치하세요.`);
-  const version = fs.existsSync(versionFile) ? fs.readFileSync(versionFile, 'utf8').trim() : '';
-  if (version && version !== config.ELECTRON_VERSION) fail(`런타임 Electron 버전(${version})이 설정(${config.ELECTRON_VERSION})과 다름`);
   const top = 'AIPet';
   const writer = zip.createWriter();
-  for (const file of walk(electronDir, electronDir)) {
-    if (WIN_SKIP.has(file.rel)) continue;
-    const locale = /^locales\/(.+)\.pak$/.exec(file.rel);
-    if (locale && !KEEP_LOCALES.has(locale[1])) continue;
-    const rel = file.rel === 'electron.exe' ? WIN_EXE : file.rel;
-    writer.addFile(`${top}/${rel}`, fs.readFileSync(file.full));
+  if (process.platform === 'win32') {
+    if (!fs.existsSync(path.join(electronDir, 'electron.exe'))) fail(`윈도우용 Electron이 없음 (${electronDir}). 먼저 "node launch.js"로 한 번 실행해 설치하세요.`);
+    const version = fs.existsSync(versionFile) ? fs.readFileSync(versionFile, 'utf8').trim() : '';
+    if (version && version !== config.ELECTRON_VERSION) fail(`런타임 Electron 버전(${version})이 설정(${config.ELECTRON_VERSION})과 다름`);
+    for (const file of walk(electronDir, electronDir)) {
+      if (!keepWindowsFile(file.rel)) continue;
+      const rel = file.rel === 'electron.exe' ? WIN_EXE : file.rel;
+      writer.addFile(`${top}/${rel}`, fs.readFileSync(file.full));
+    }
+  } else {
+    const source = await officialElectron('win32-x64');
+    for (const entry of zip.listEntries(source)) {
+      if (entry.name.endsWith('/') || !keepWindowsFile(entry.name)) continue;
+      const rel = entry.name === 'electron.exe' ? WIN_EXE : entry.name;
+      writer.copyEntry(source, entry, `${top}/${rel}`);
+    }
   }
   for (const entry of app.entries) writer.addFile(`${top}/resources/app/${entry.rel}`, entry.data);
   writer.addFile(`${top}/README.txt`, readme('win'));
@@ -266,7 +285,7 @@ function buildWindows(app, outDir) {
 
 // 맥 묶음: 받은 Electron.app은 풀지 않고 그대로 옮긴다 (서명과 바로 가기가 깨지지 않게)
 async function buildMac(app, outDir, arch) {
-  const source = await macElectron(arch);
+  const source = await officialElectron(`darwin-${arch}`);
   const top = 'AI Pet';
   const writer = zip.createWriter();
   for (const entry of zip.listEntries(source)) {
@@ -290,7 +309,7 @@ async function main() {
   console.log(`프로그램 파일 ${app.entries.length}개 (버전 ${app.version})`);
   const built = [buildAppZip(app, outDir)];
   console.log(`만듦: ${built[0]}`);
-  if (platforms.includes('win')) { built.push(buildWindows(app, outDir)); console.log(`만듦: ${built[built.length - 1]}`); }
+  if (platforms.includes('win')) { built.push(await buildWindows(app, outDir)); console.log(`만듦: ${built[built.length - 1]}`); }
   if (platforms.includes('mac')) {
     for (const arch of MAC_ARCHS) { built.push(await buildMac(app, outDir, arch)); console.log(`만듦: ${built[built.length - 1]}`); }
   }

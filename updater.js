@@ -27,6 +27,9 @@ const REQUIRED_FILES = ['main.js', 'package.json', 'release.json'];
 const ENTRY_NAME_PATTERN = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;   // 받아들이는 항목 이름 (영문 경로만, 위로 올라가기 없음)
 const RENAME_RETRIES = 20;
 const RENAME_RETRY_MS = 150;
+const INSTALL_README_DIR = 'install-readme';           // 프로그램 폴더 안의 설치 폴더용 안내문 (win.txt, mac.txt. tools/package.js가 넣는다)
+const INSTALL_README_NAME = 'README.txt';              // 설치 폴더(프로그램 폴더 바깥)의 안내문 이름
+const INSTALL_MARKERS = { win: ['AIPet.exe', 'ClaudePet.exe'], mac: ['Electron.app'] };   // 설치 폴더로 보는 표시 (이것이 있어야 안내문을 쓴다)
 
 // 업데이트 단계의 실패 (code로 사유를 구분한다: network, host, http, size, checksum, zip, layout, rename)
 class UpdateError extends Error {
@@ -299,6 +302,28 @@ function swapAppDir(appDir) {
   }
 }
 
+// 설치 폴더의 README.txt를 이 판의 안내문으로 맞춘다. 앱 안 업데이트는 프로그램 폴더만 바꾸기 때문이다.
+// 윈도우: AIPet/resources/app → AIPet/README.txt, 맥: AI Pet/app → AI Pet/README.txt
+// 결과: 'updated'(바꿈), 'same'(이미 같음), 'skip'(배포판이 아니거나 안내문·설치 폴더 표시가 없음). 쓰기 실패는 예외
+function refreshInstallReadme(appDir, platform) {
+  const key = platform === 'win32' ? 'win' : platform === 'darwin' ? 'mac' : null;
+  if (!key || !readReleaseInfo(appDir)) return 'skip';
+  let data;
+  try {
+    data = fs.readFileSync(path.join(appDir, INSTALL_README_DIR, `${key}.txt`));
+  } catch (_) {
+    return 'skip';
+  }
+  const root = key === 'win' ? path.dirname(path.dirname(appDir)) : path.dirname(appDir);
+  if (!INSTALL_MARKERS[key].some((name) => fs.existsSync(path.join(root, name)))) return 'skip';
+  const target = path.join(root, INSTALL_README_NAME);
+  try {
+    if (fs.readFileSync(target).equals(data)) return 'same';
+  } catch (_) { /* 없으면 새로 쓴다 */ }
+  fs.writeFileSync(target, data);
+  return 'updated';
+}
+
 // 시작할 때 부른다: 지난 업데이트의 흔적(app-old, 받다 만 파일)을 지운다. 지운 폴더 이름 목록을 돌려준다
 function cleanup(appDir) {
   const root = path.dirname(appDir);
@@ -313,6 +338,6 @@ function cleanup(appDir) {
 
 module.exports = {
   UpdateError, parseVersion, newerThan, checkUrl, checkLatest, releaseInfo, releasePageUrl, parseSums, verifySha256,
-  readReleaseInfo, canSelfUpdate, extractApp, prepareUpdate, hasPrepared, swapAppDir, cleanup,
-  NEXT_DIR, OLD_DIR, SUMS_NAME, APP_ZIP_PATTERN,
+  readReleaseInfo, canSelfUpdate, extractApp, prepareUpdate, hasPrepared, swapAppDir, cleanup, refreshInstallReadme,
+  NEXT_DIR, OLD_DIR, SUMS_NAME, APP_ZIP_PATTERN, INSTALL_README_DIR,
 };

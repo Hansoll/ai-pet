@@ -124,3 +124,51 @@ test('묶음 만들기 도구: 업데이트 묶음과 release.json을 만들고,
   assert.ok(updater.APP_ZIP_PATTERN.test('AIPet-1.2.0-app.zip'));
   assert.ok(updater.APP_ZIP_PATTERN.test('ClaudePet-1.2.0-app.zip'));   // 이름을 바꾸기 전 파일도 알아본다
 });
+
+// 설치 폴더를 흉내 낸다: 맥은 <root>/app, 윈도우는 <root>/resources/app
+function fakeInstall(t, platform, opts) {
+  const root = path.join(tempDir(t), platform === 'win32' ? 'AIPet' : 'AI Pet');
+  const appDir = platform === 'win32' ? path.join(root, 'resources', 'app') : path.join(root, 'app');
+  fs.mkdirSync(path.join(appDir, updater.INSTALL_README_DIR), { recursive: true });
+  if (!opts || opts.release !== false) fs.writeFileSync(path.join(appDir, 'release.json'), JSON.stringify({ channel: 'zip', version: '1.2.3', electron: '45.5.0' }));
+  if (!opts || opts.marker !== false) {
+    if (platform === 'win32') fs.writeFileSync(path.join(root, 'AIPet.exe'), 'exe');
+    else fs.mkdirSync(path.join(root, 'Electron.app'));
+  }
+  fs.writeFileSync(path.join(appDir, updater.INSTALL_README_DIR, 'win.txt'), 'win new\r\n');
+  fs.writeFileSync(path.join(appDir, updater.INSTALL_README_DIR, 'mac.txt'), 'mac new\n');
+  return { root, appDir };
+}
+
+test('설치 안내문: 업데이트 뒤 바깥 README.txt를 이 판의 OS별 안내문으로 맞춘다 (같으면 다시 쓰지 않는다)', (t) => {
+  for (const [platform, expected] of [['darwin', 'mac new\n'], ['win32', 'win new\r\n']]) {
+    const { root, appDir } = fakeInstall(t, platform);
+    fs.writeFileSync(path.join(root, 'README.txt'), 'old');
+    assert.equal(updater.refreshInstallReadme(appDir, platform), 'updated');
+    assert.equal(fs.readFileSync(path.join(root, 'README.txt'), 'utf8'), expected);
+    assert.equal(updater.refreshInstallReadme(appDir, platform), 'same');
+  }
+});
+
+test('설치 안내문: 배포판이 아니거나 설치 폴더 표시가 없거나 안내문이 없으면 건드리지 않는다', (t) => {
+  const dev = fakeInstall(t, 'darwin', { release: false });
+  assert.equal(updater.refreshInstallReadme(dev.appDir, 'darwin'), 'skip');
+  const noMarker = fakeInstall(t, 'win32', { marker: false });
+  assert.equal(updater.refreshInstallReadme(noMarker.appDir, 'win32'), 'skip');
+  assert.ok(!fs.existsSync(path.join(noMarker.root, 'README.txt')));
+  const noText = fakeInstall(t, 'darwin');
+  fs.rmSync(path.join(noText.appDir, updater.INSTALL_README_DIR), { recursive: true });
+  assert.equal(updater.refreshInstallReadme(noText.appDir, 'darwin'), 'skip');
+  assert.equal(updater.refreshInstallReadme(noText.appDir, 'linux'), 'skip');
+});
+
+test('설치 안내문: 배포 도구가 넣는 폴더 이름과 펫이 읽는 폴더 이름이 같고, 받은 묶음 검사도 통과한다', (t) => {
+  const text = fs.readFileSync(path.join(__dirname, '..', 'tools', 'package.js'), 'utf8');
+  const m = /const INSTALL_README_DIR = '([^']+)'/.exec(text);
+  assert.ok(m, 'tools/package.js에서 INSTALL_README_DIR을 찾지 못함');
+  assert.equal(m[1], updater.INSTALL_README_DIR);
+  const dir = tempDir(t);
+  const files = Object.assign({}, GOOD_FILES, { [`${updater.INSTALL_README_DIR}/win.txt`]: 'w', [`${updater.INSTALL_README_DIR}/mac.txt`]: 'm' });
+  updater.extractApp(appZip(files), path.join(dir, 'app-next'), { maxEntries: 100 });
+  assert.equal(fs.readFileSync(path.join(dir, 'app-next', updater.INSTALL_README_DIR, 'mac.txt'), 'utf8'), 'm');
+});

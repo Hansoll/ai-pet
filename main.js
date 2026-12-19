@@ -2168,6 +2168,11 @@ function startUpdates() {
   } catch (e) {
     log(`업데이트 흔적 정리 실패: ${e.message}`);
   }
+  try {
+    if (updater.refreshInstallReadme(config.APP_DIR, process.platform) === 'updated') log('설치 폴더의 README.txt를 이 판의 안내문으로 바꿈');
+  } catch (e) {
+    log(`설치 폴더의 README.txt 바꾸기 실패: ${e.message}`);
+  }
   if (state.updatedFrom) {
     if (state.updatedFrom !== APP_VERSION) setUpdate({ phase: 'restarted', version: APP_VERSION }, UPDATE_NOTE_MS);
     log(`업데이트 후 시작: ${state.updatedFrom} → ${APP_VERSION}`);

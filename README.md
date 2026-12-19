@@ -146,7 +146,7 @@ Requires [Node.js](https://nodejs.org/) 18 or later. On first run, Electron is i
 node launch.js            # run (on macOS you can also double-click "펫 실행.command")
 node launch.js --demo     # preview with fake sessions
 node --test               # tests
-node tools/package.js --platform=win      # build the Windows zip and the update zip into ~/.claude-pet/dist
+node tools/package.js --platform=win      # build the Windows zip and the update zip into ~/.claude-pet/dist (on macOS, downloads the official Electron for Windows once)
 node tools/package.js --platform=mac      # build the macOS zips (downloads the official Electron for macOS once)
 ```
 
